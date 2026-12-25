@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import * as m from "../mods/fleet/model.js";
 
@@ -301,4 +302,14 @@ test("a computer to add is a name ssh knows, or an address that gets a name", ()
 test("recent conversations keep going without a title or a folder", () => {
   const [c] = m.readRecent([{ session_id: "1", title: null, project: "/w/shop", last_ts: ago(3), alive: true }]);
   assert.deepEqual([c.title, c.project, c.alive, c.at], ["untitled", "shop", true, NOW - 180000]);
+});
+
+test("installed under another name, only its path and the palette's commands need that name", () => {
+  const mod = new URL("../mods/fleet/", import.meta.url), read = (f) => readFileSync(new URL(f, mod), "utf8");
+  const named = readdirSync(mod).filter((f) => f.endsWith(".js")).flatMap((f) => (read(f).match(/mods\/fleet\b|\bmod\b[^,\n]*"fleet"|["'`]fleet\.\w/g) ?? []).map((x) => `${f}: ${x}`));
+  assert.deepEqual(named, ["model.js: mods/fleet"]);
+  assert.equal(m.MOD, "fleet");
+  const { title, palette } = JSON.parse(read("mod.json"));
+  assert.equal(title, "Fleet");
+  assert.ok(palette.every((p) => p.command.startsWith(`${m.MOD}.`)));
 });

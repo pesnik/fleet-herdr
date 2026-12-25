@@ -2,7 +2,7 @@
 // modules, so what one is about waits here for it. After a reload it is gone, and that copy closes.
 
 import { nextCommand, notify, openOverlay, run } from "herdr";
-import { problem } from "./model.js";
+import { MOD, problem } from "./model.js";
 
 const waiting = new Map();
 let count = 0;
@@ -11,7 +11,7 @@ export function open(part, about, place) {
   const key = String(++count);
   waiting.set(key, about);
   if (waiting.size > 8) waiting.delete(waiting.keys().next().value);
-  openOverlay({ mod: "fleet", props: { part, key }, ...place });
+  openOverlay({ mod: MOD, props: { part, key }, ...place });
 }
 
 export const about = (props) => waiting.get(props?.key) ?? null;
@@ -37,7 +37,7 @@ export class Desk {
 
   do(job) {
     this.jobs.push(job);
-    run("fleet.do");
+    run(`${MOD}.do`);
   }
 
   /** Rows (see menus.js) at the pointer; what is chosen happens here. */

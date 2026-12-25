@@ -1,9 +1,71 @@
-# Fleet for Herdr
+# Fleet Accounts
 
 A panel for the [Herdr desktop app](https://herdr.dev) with what
 [Fleet](https://github.com/pesnik/fleet) knows and does: which of your coding agents need
 you, how much of its limits each account has used, the sessions using it, how busy your other
 computers are, and the next step for each a click away.
+
+![The panel at the right of a Herdr window: who needs you, each account's limits and sessions, and four machines](preview.png)
+
+The names and numbers in the picture are made up.
+
+## Install
+
+You need the Herdr desktop app and Fleet:
+
+```sh
+brew install pesnik/tap/fleet      # or see github.com/pesnik/fleet#install
+fleet setup                        # follows the accounts it finds; shows each change and asks first
+```
+
+Then give this line to an agent:
+
+```
+Read ~/.config/herdr-app/AGENTS.md, then add this mod: herdr.dev/mods/pesnik/fleet-herdr
+```
+
+It reads the panel's files, copies them into Herdr's folder, and the panel stands on the right.
+For a newer version, ask it to update the mod from the same address.
+
+If you have a mod called `fleet` already, somebody else's, the agent installs this one as
+`fleet-accounts`. Then read that name wherever it says `fleet` below.
+
+Tried on macOS with Herdr 0.1.21 and Fleet 0.10.0 and 0.11.0. Linux and Windows are untried.
+Before 0.11.0, Fleet can only show the screen of a session here if it runs in tmux.
+
+### By hand
+
+If there is no `fleet` in `~/.config/herdr-app/mods` yet:
+
+```sh
+git clone https://github.com/pesnik/fleet-herdr && cd fleet-herdr
+ln -s "$PWD/mods/fleet" ~/.config/herdr-app/mods/fleet
+herdr-app do layout.clone '{"name":"main","as":"fleet"}'         # with Herdr open
+```
+
+The last line is there because Herdr's own layouts can't hold extra panels. It copies the
+standard one as `fleet` and switches to it, and Herdr docks the panel on the right.
+`cmd-shift-l` (`ctrl-shift-l` on Linux and Windows) steps through the layouts. The copy is
+yours, so Herdr's later changes to its standard layout don't reach it. For a newer version of
+the panel: `git pull`, then `touch -h ~/.config/herdr-app/mods/fleet`, because Herdr doesn't
+notice changes behind a link by itself.
+
+Herdr docks a panel only the first time it sees it. To put it back later, add this as the
+last of the root's `children` in `~/.config/herdr-app/layouts/<name>.json`:
+
+```json
+{ "type": "block", "size": { "px": 320 }, "content": { "mod": "fleet" } }
+```
+
+To remove it, show the panel if it is hidden (hiding it takes away a margin of the layout) and
+switch to another layout. Then delete two things in `~/.config/herdr-app`: the layout you copied
+for it (`layouts/fleet.json`, if you gave it that name) and the panel's own folder or link
+(`mods/fleet`, or `mods/fleet-accounts` if the other name was taken).
+
+Is Fleet somewhere unusual? Name it in the panel's block in the layout file:
+`"content": { "mod": "fleet", "props": { "fleet": "/path/to/fleet" } }`.
+
+## What it shows
 
 - **Needs you** is on top: sessions that ask something, then those stopped at a limit, with
   the time it resets and Fleet's own steps as buttons: move to an account with room, or wait.
@@ -40,8 +102,9 @@ model: `fleet brain`); adding an account or a computer; folders Fleet found and 
 
 Whatever Fleet has questions about opens in a tab with the same command you would type, and Fleet
 asks there: before it sends a conversation to an account others can look into, before it
-installs something, before you sign in. The panel never answers for you. Only small changes to
-Fleet's own list (a name, a pause, whether to suggest an account) happen at once.
+installs something, before you sign in. The panel never answers for you, and never moves work to
+another account by itself. Only small changes to Fleet's own list (a name, a pause, whether to
+suggest an account) happen at once.
 
 ## Out of the way
 
@@ -76,52 +139,23 @@ there. The panel shows Fleet's. A click on a machine that is on both lists goes 
 space there, whose terminals keep running when the connection ends. On any other it is
 `fleet machines shell`, a plain ssh connection.
 
-## Install
-
-You need Fleet (`brew install pesnik/tap/fleet`, then `fleet setup`) and the Herdr app. Tried
-with Fleet 0.10.0 and 0.11.0 and Herdr 0.1.21 on macOS. Before 0.11.0, Fleet can only show the
-screen of a session here if it runs in tmux.
-
-```sh
-ln -s "$PWD/mods/fleet" ~/.config/herdr-app/mods/fleet           # in this folder
-herdr-app do layout.clone '{"name":"main","as":"fleet"}'         # with Herdr open
-```
-
-The second line is there because Herdr's own layouts can't hold extra panels. It copies the
-standard one as `fleet` and switches to it, and Herdr docks the panel on the right.
-`cmd-shift-l` (`ctrl-shift-l` on Linux and Windows) steps through the layouts. The copy is
-yours, so Herdr's later changes to its standard layout don't reach it.
-
-Herdr docks a panel only the first time it sees it. To put it back later, add this as the
-last of the root's `children` in `~/.config/herdr-app/layouts/<name>.json`:
-
-```json
-{ "type": "block", "size": { "px": 320 }, "content": { "mod": "fleet" } }
-```
-
-To remove it, show the panel if it is hidden (hiding it takes away a margin of the layout),
-switch to another layout, then delete `layouts/fleet.json` and `mods/fleet` (the link) in
-`~/.config/herdr-app`.
-
-Is Fleet somewhere unusual? Name it in the panel's block in the layout file:
-`"content": { "mod": "fleet", "props": { "fleet": "/path/to/fleet" } }`.
-
 ## What it runs and keeps
 
 - `fleet sessions --json` every 15 seconds (less often if Fleet takes long to answer);
-  `fleet status`, `stuck` and `pick` every other minute, only while the window can be seen. The
-  button at the top also asks each agent for its limits again (`fleet status --refresh`: the
-  agent's own usage command, no model call).
-- `fleet machines check --due --json` every minute, also only while the window can be seen.
-  Fleet then asks your other computers over your own ssh, each once a minute at most, also when
-  its menu bar app asks too.
+  `fleet status`, `stuck`, `pick` and `--version` every other minute, only while the window can be
+  seen. The button at the top also asks each agent for its limits again (`fleet status
+  --refresh`: the agent's own usage command, no model call).
+- `fleet machines check --due` and `machines --all` every minute, also only while the window can
+  be seen. Fleet then asks your other computers over your own ssh, each once a minute at most,
+  also when its menu bar app asks too.
 - When you open them: `fleet where` and `projects` (new work), `sessions --recent`, `usage`,
   `machines found` (names in your ssh config), `homes`, and `ask` with the question you type.
 - When you choose it, in a tab: `fleet run`, `continue`, `move`, `show`, `homes login`,
-  `account add`, `machines add`, `install` or `shell`, `setup`. At once, without a tab:
+  `account add`, `machines add`, `install` or `shell`, `setup`, `brain add`. At once, without a tab:
   `accounts label`, `policy` or `mine`, `homes adopt`, `machines check`, `pause`, `resume` or
   `remove`, `stuck --dismiss`, and `run --detach` for work in the background elsewhere.
-- `ps`, for process numbers only, to find which session runs in which terminal.
+- `ps`, for process numbers only, to find which session runs in which terminal, and `true`, which
+  does nothing, to see whether a project's folder is still there.
 - The last answer, so the panel isn't empty after a start: names of sessions, accounts,
   folders and machines, in `~/.config/herdr-app/data/fleet`. No email addresses. The panel
   itself sends nothing anywhere; `fleet ask` sends your question and what Fleet knows to the
@@ -132,12 +166,13 @@ Is Fleet somewhere unusual? Name it in the panel's block in the layout file:
 ```sh
 npm test                                            # the logic and the menus, no Herdr needed
 herdr-app check mods/fleet                          # loads the panel once and reports what is wrong
-touch -h ~/.config/herdr-app/mods/fleet             # Herdr doesn't notice edits behind a link by itself
+touch -h ~/.config/herdr-app/mods/fleet             # after an edit, if the mod is a link to this folder
 ```
 
 `model.js` decides what is shown and in which order, `panel.js` draws it. `menus.js` says what
 there is to do with each thing. Menus and dialogs (`menu.js`, `start.js`, `recent.js`,
 `usage.js`, `talk.js`, `ask.js`) are copies of the mod in an overlay, which `main.js` tells apart;
 what one is about waits for it in `open.js`.
+[RECIPE.md](RECIPE.md) says how all of it looks and behaves, to build it from.
 
-Apache-2.0. Not affiliated with Herdr or Anthropic.
+Apache-2.0. Not affiliated with Herdr, Anthropic or OpenAI.

@@ -1,6 +1,11 @@
 // What the panel shows and offers, worked out from Fleet's answers.
 // Nothing in here draws or talks to Herdr, so `node --test` covers it.
 
+/** This mod's folder. Whoever installs the mod under another name rewrites this path, as Herdr does
+ *  when it duplicates one, so everything that needs the mod's name takes it from here. */
+export const HERE = "mods/fleet/";
+export const MOD = HERE.split("/")[1];
+
 /** A limit read longer ago than this is shown as old. Fleet's app reads them every few
  *  minutes in the background, and the panel asks for what it read. */
 export const OLD = 600_000;
@@ -301,7 +306,7 @@ export const stands = (px) => (px < (EDGE + STRIP) / 2 ? "edge" : px < 160 ? "st
 /** The panel's block in a Herdr layout, if it stands in a row and so has a width to fold. */
 export function ownBlock(node) {
   for (const child of node?.children ?? []) {
-    if (child.content?.mod === "fleet") return node.type === "row" && child.size?.px ? child : null;
+    if (child.content?.mod === MOD) return node.type === "row" && child.size?.px ? child : null;
     const found = ownBlock(child);
     if (found) return found;
   }
@@ -311,7 +316,7 @@ export function ownBlock(node) {
 /** The margin Herdr's layouts leave right of the work, if the panel stands beside it: the edge of a
  *  panel that is put away takes its place, so that nothing but a margin stays. */
 export function marginBeside(node) {
-  const at = (node?.children ?? []).findIndex((child) => child.content?.mod === "fleet");
+  const at = (node?.children ?? []).findIndex((child) => child.content?.mod === MOD);
   if (at > 0) return findNode(node.children[at - 1], "sheet-right-margin");
   for (const child of at < 0 ? node?.children ?? [] : []) {
     const found = marginBeside(child);

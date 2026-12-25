@@ -649,7 +649,7 @@ export class Panel extends Desk {
   }
 
   problem(t) {
-    if (this.missing) return note(t, "Can't find Fleet", "Install it with brew install pesnik/tap/fleet and run fleet setup. If it is somewhere unusual, name it in the layout: \"props\": { \"fleet\": \"/path/to/fleet\" }.");
+    if (this.missing) return note(t, "Can't find Fleet", "This panel shows what Fleet knows. Install it with brew install pesnik/tap/fleet (or see github.com/pesnik/fleet), then run fleet setup.\nIs it somewhere unusual? Name it in the layout: \"props\": { \"fleet\": \"/path/to/fleet\" }.");
     return note(t, "Fleet didn't answer", `${m.cap(this.error)}. ${this.data.sessions ? "Below is what it said last." : "Trying again soon."}`);
   }
 

@@ -3,10 +3,11 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { home } from "herdr";
+import { HERE } from "./model.js";
 
 const OWN = ["ask", "chart", "copy", "fleet", "fold", "forward", "more", "pause", "play", "refresh", "user"];
 export const icon = (name, size = 14) =>
-  svg(OWN.includes(name) ? `mods/fleet/${name}.svg` : `mods/workspace-chrome/${name}.svg`).size(size).flex_none();
+  svg(`${OWN.includes(name) ? HERE : "mods/workspace-chrome/"}${name}.svg`).size(size).flex_none();
 export const spinner = (t, size = 13) => icon("spinner", size).text_color(t.muted).spin(900);
 
 export const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
