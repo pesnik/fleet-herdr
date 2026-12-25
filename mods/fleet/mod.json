@@ -1,1 +1,6 @@
-{ "place": "right", "size": 320, "title": "Fleet" }
+{
+  "place": "right",
+  "size": 320,
+  "title": "Fleet",
+  "palette": [{ "title": "Fold or expand Fleet", "command": "fleet.fold", "group": "Fleet", "words": "panel strip hide show right sidebar" }]
+}

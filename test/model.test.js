@@ -50,11 +50,11 @@ test("a session without a known account is still listed", () => {
   assert.equal(v.inUse[0].rows.length, 1);
 });
 
-test("room left: only a limit that is reached has none", () => {
-  assert.equal(room(limit("w", 70)).left, 30);
-  assert.equal(room(limit("w", 99.8)).left, 1);
-  assert.equal(room(limit("w", 100)).left, 0);
-  assert.equal(room(limit("w", 104)).left, 0);
+test("only a limit that is reached says 100%", () => {
+  assert.equal(room(limit("w", 70)).percent, 70);
+  assert.equal(room(limit("w", 99.8)).percent, 99);
+  assert.equal(room(limit("w", 100)).percent, 100);
+  assert.equal(room(limit("w", 104)).percent, 100);
   assert.deepEqual([0, 79.9, 80, 99.9, 100].map((p) => room(limit("w", p)).level), ["ok", "ok", "low", "low", "full"]);
 });
 
@@ -64,7 +64,7 @@ test("a number that no longer holds is not shown as one", () => {
   assert.equal(room(limit("w", null)), null);
   assert.equal(room(limit("w", 70, { age_secs: 599 })).old, false);
   assert.equal(room(limit("w", 70, { age_secs: 601 })).old, true);
-  assert.equal(room(limit("w", 70, { resets_at: null })).left, 30, "a limit without a reset time still counts");
+  assert.equal(room(limit("w", 70, { resets_at: null })).percent, 70, "a limit without a reset time still counts");
 });
 
 test("an account says how old its numbers are only when they are old", () => {
@@ -126,4 +126,27 @@ test("Herdr's own words for a missing and a slow program are understood", () => 
   assert.equal(m.problem(new Error("`herdr.exec`: fleet took longer than 90 s and was stopped")), "No answer in 90 s");
   assert.equal(m.notThere("No answer in 90 s"), false);
   assert.equal(m.notThere(m.problem("fleet: the database is locked")), false);
+});
+
+test("the panel finds its own block, and only where it has a width to fold", () => {
+  const mine = { id: "b1", type: "block", size: { px: 320 }, content: { mod: "fleet" } };
+  const other = { id: "main", type: "block", content: { tab: "active" } };
+  const row = (...children) => ({ type: "row", children });
+  assert.equal(m.ownBlock(row(other, mine)), mine);
+  assert.equal(m.ownBlock(row(other, { type: "column", children: [row(other), row(mine)] })), mine);
+  assert.equal(m.ownBlock(row(other, { type: "column", children: [mine] })), null); // px is its height there
+  assert.equal(m.ownBlock(row(other, { ...mine, size: { weight: 1 } })), null);
+  assert.equal(m.ownBlock(row(other)), null);
+  assert.equal(m.ownBlock(null), null);
+});
+
+test("folded is what Herdr's sidebar calls folded", () => {
+  assert.deepEqual([m.STRIP, 159, 160, 320].map(m.isStrip), [true, true, false, false]);
+});
+
+test("an account's name on the folded panel", () => {
+  const all = ["acme", "acme-personal", "globex-work", "globex-spare", "Initech Labs · 1f3c", "openai · 9b2e", "my own", "a-b", ""];
+  assert.deepEqual(all.map((n) => m.brief(n, all)), ["acme", "personal", "work", "spare", "Initech", "openai", "my own", "a-b", ""]);
+  assert.equal(m.brief("acme-personal", ["acme-personal"]), "acme"); // nothing to tell it from
+  assert.equal(m.brief("acme-personal", ["acme", "personal", "acme-personal"]), "acme"); // no word of its own
 });

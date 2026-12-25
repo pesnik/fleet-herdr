@@ -49,14 +49,14 @@ export function readAccounts(status, at) {
 export const needsYou = (s) => !s.asOf && (s.status === "waiting" || s.status === "limited");
 export const works = (s) => !s.asOf && ["working", "busy", "shell"].includes(s.status);
 
-/** How much of a limit is left now, or null when nobody knows (never read, or reset since). */
+/** How much of a limit is used now, or null when nobody knows (never read, or reset since). */
 export function room(limit, now) {
   if (limit.used == null || limit.resetPassed || (limit.resets && limit.resets <= now)) return null;
   const used = Math.min(100, Math.max(0, limit.used));
   return {
     used,
-    // Only a limit that is reached has nothing left; 99.7% used still has a little.
-    left: used >= 100 ? 0 : Math.max(1, Math.round(100 - used)),
+    // To show: only a limit that is reached says 100; at 99.7 there is still a little left.
+    percent: used >= 100 ? 100 : Math.min(99, Math.round(used)),
     level: used >= 100 ? "full" : used >= 80 ? "low" : "ok",
     old: now - limit.readAt > OLD,
   };
@@ -110,6 +110,31 @@ export function arrange(sessions, accounts, now) {
   const others = accounts.filter((a) => a.signedIn && !groups.has(a.id))
     .sort((a, b) => free(b) - free(a) || a.name.localeCompare(b.name));
   return { needs, inUse, others, working: sessions.filter(works).length, count: sessions.length };
+}
+
+/** The folded panel's width, and what counts as folded: as in Herdr's own sidebar, which
+ *  also folds when its edge is dragged this far. */
+export const STRIP = 56;
+export const isStrip = (px) => px < 160;
+
+/** The panel's block in a Herdr layout, if it stands in a row and so has a width to fold. */
+export function ownBlock(node) {
+  for (const child of node?.children ?? []) {
+    if (child.content?.mod === "fleet") return node.type === "row" && child.size?.px ? child : null;
+    const found = ownBlock(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** An account's name on the folded panel, where few letters fit: all of a short one, else the
+ *  word that tells it from the others ("personal" of "acme-personal" if there is an "acme"). */
+export function brief(name, all = []) {
+  const words = (n) => n.split(" · ")[0].split(/[\s._-]+/).filter(Boolean);
+  const mine = words(name);
+  if (mine.length < 2 || mine.join(" ").length <= 8) return name.split(" · ")[0];
+  const others = new Set(all.filter((n) => n !== name).flatMap(words));
+  return mine.find((w) => !others.has(w)) ?? mine[0];
 }
 
 /** Which Herdr terminal each session on this computer runs in. `ps` is the output of
