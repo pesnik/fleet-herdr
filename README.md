@@ -60,9 +60,10 @@ Is Fleet somewhere unusual? Name it in the panel's block in the layout file:
 
 ## What it runs and keeps
 
-- `fleet sessions --json` every minute and `fleet status --json` every other minute, only
-  while the window can be seen. The button at the top also asks each agent for its limits
-  again (`fleet status --refresh`: the agent's own usage command, no model call).
+- `fleet sessions --json` every 15 seconds (less often if Fleet takes long to answer) and
+  `fleet status --json` every other minute, only while the window can be seen. The button at
+  the top also asks each agent for its limits again (`fleet status --refresh`: the agent's own
+  usage command, no model call).
 - `ps`, for process numbers only, to find which session runs in which terminal.
 - The last answer, so the panel isn't empty after a start: names of sessions, accounts and
   folders, in `~/.config/herdr-app/data/fleet`. No email addresses. The panel sends nothing

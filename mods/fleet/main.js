@@ -7,9 +7,8 @@ import { HoverCard, h_flex, v_flex } from "gpui-base";
 import { agents, checking, exec, home, layout, nextCommand, props, run, settings, shared, terminals, theme, window } from "herdr";
 import * as m from "./model.js";
 
-// A reading costs Fleet a look through every agent's files, so it is done gently, and
-// only while someone can see the panel.
-const SESSIONS_EVERY = 60_000;
+// Sessions are read as often as m.pause says, limits less often: they move slowly. Both only
+// while someone can see the panel.
 const ACCOUNTS_EVERY = 120_000;
 const STALE = 180_000;
 const NARROW = 270; // px; below it a row keeps its name and a limit its number
@@ -88,13 +87,22 @@ export default class Fleet extends View {
   // asked: someone pressed the button, so the agents are asked for their limits again
   // (each agent's own usage command, no model call), as in Fleet's own app.
   read(cx, asked = false) {
-    if (this.reading) return;
+    if (this.reading) { // one nobody asked for doesn't show, so a click then is for the next
+      if (asked && !this.asked) {
+        this.again = this.asked = true;
+        cx.notify();
+      }
+      return;
+    }
     this.reading = true;
-    cx.notify();
+    this.asked = asked;
+    if (asked) cx.notify();
     cx.spawn(async (cx) => {
+      const began = Date.now();
+      let answered = null;
       try {
         this.data.sessions = m.readSessions(await this.ask(["sessions", "--json"]));
-        this.data.sessionsAt = Date.now();
+        this.data.sessionsAt = answered = Date.now();
         await this.locate();
         cx.notify();
         if (asked || Date.now() - this.data.accountsAt >= ACCOUNTS_EVERY) {
@@ -109,8 +117,12 @@ export default class Fleet extends View {
       } catch (e) {
         this.error = m.problem(e);
       }
-      this.reading = false;
-      this.next = Date.now() + SESSIONS_EVERY;
+      this.reading = this.asked = false;
+      this.next = began + m.pause((answered ?? Date.now()) - began);
+      if (this.again) {
+        this.again = false;
+        this.read(cx, true);
+      }
       cx.notify();
     });
   }
@@ -328,7 +340,7 @@ export default class Fleet extends View {
 
   problem(t) {
     if (this.missing) return this.note(t, "Can't find Fleet", "Install it with brew install pesnik/tap/fleet and run fleet setup. If it is somewhere unusual, name it in the layout: \"props\": { \"fleet\": \"/path/to/fleet\" }.");
-    return this.note(t, "Fleet didn't answer", `${cap(this.error)}. ${this.data.sessions ? "Below is what it said last." : "Trying again every minute."}`);
+    return this.note(t, "Fleet didn't answer", `${cap(this.error)}. ${this.data.sessions ? "Below is what it said last." : "Trying again soon."}`);
   }
 
   render(cx) {
@@ -358,7 +370,7 @@ export default class Fleet extends View {
         .child(div().flex_none().font_semibold().child("Fleet"))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(summary))
         .child(h_flex().flex_none().gap(2)
-          .child(this.reading ? this.button(t, "fleet-refresh", "Asking Fleet…", svg(SPINNER).size(13).spin(900))
+          .child(this.asked || (this.reading && !this.data.sessions) ? this.button(t, "fleet-refresh", "Asking Fleet…", svg(SPINNER).size(13).spin(900))
             : this.button(t, "fleet-refresh", `${this.data.sessionsAt ? `Read ${m.duration(now - this.data.sessionsAt)} ago. ` : ""}Click to read everything again, limits too.`,
               svg("mods/fleet/refresh.svg").size(14), (_e, cx) => this.read(cx, true)))
           .when(Boolean(block), (el) => el.child(this.button(t, "fleet-fold", "Fold panel", svg("mods/fleet/fold.svg").size(15), () => this.fold())))))

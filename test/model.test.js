@@ -128,6 +128,10 @@ test("Herdr's own words for a missing and a slow program are understood", () => 
   assert.equal(m.notThere(m.problem("fleet: the database is locked")), false);
 });
 
+test("a quick Fleet is asked every 15 seconds, a slow one less often", () => {
+  assert.deepEqual([0, 200, 750, 3_000, 90_000].map(m.pause), [15_000, 15_000, 15_000, 60_000, 120_000]);
+});
+
 test("the panel finds its own block, and only where it has a width to fold", () => {
   const mine = { id: "b1", type: "block", size: { px: 320 }, content: { mod: "fleet" } };
   const other = { id: "main", type: "block", content: { tab: "active" } };

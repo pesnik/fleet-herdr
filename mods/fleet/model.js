@@ -112,6 +112,10 @@ export function arrange(sessions, accounts, now) {
   return { needs, inUse, others, working: sessions.filter(works).length, count: sessions.length };
 }
 
+/** From the start of one reading to the next, by how long Fleet took to answer: 15 seconds, or
+ *  longer when it is slow, so that asking doesn't keep the computer busy. */
+export const pause = (took) => Math.min(120_000, Math.max(15_000, 20 * took));
+
 /** The folded panel's width, and what counts as folded: as in Herdr's own sidebar, which
  *  also folds when its edge is dragged this far. */
 export const STRIP = 56;
