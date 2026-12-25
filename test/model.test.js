@@ -50,6 +50,43 @@ test("a session without a known account is still listed", () => {
   assert.equal(v.inUse[0].rows.length, 1);
 });
 
+const machine = (name, more = {}) => ({ name, state: "ok", last_seen: ago(1), load: 2, cores: 8, ...more });
+
+test("computers: this one first, a paused one not at all, and nothing if there is only this one", () => {
+  const list = [machine("this computer", { here: true }), machine("build"), machine("away", { state: "paused" })];
+  assert.deepEqual(m.readMachines(list).map((c) => c.name), [null, "build"]);
+  assert.deepEqual(m.readMachines(list.slice(0, 1)), []);
+  assert.deepEqual(m.readMachines(undefined), []);
+});
+
+test("how busy a computer is, in Fleet's words; overloaded isn't red, since it still works", () => {
+  const load = (l, more) => m.load(m.readMachines([machine("build", { load: l, ...more })])[0], NOW);
+  assert.deepEqual([0, 1.9, 2, 4.7, 4.8, 7.9, 8, 40].map((l) => load(l).words),
+    ["idle", "idle", "has room", "has room", "busy", "busy", "overloaded", "overloaded"]);
+  assert.deepEqual([7.9, 8].map((l) => load(l).level), ["ok", "low"]);
+  assert.equal(load(40).used, 100);
+  assert.equal(load(2).old, false);
+  assert.equal(load(2, { last_seen: ago(6) }).old, true);
+  assert.equal(load(null), null);
+  assert.equal(load(2, { cores: 0 }), null);
+});
+
+test("a computer that doesn't answer says so instead of an old load", () => {
+  const c = (state, more) => m.readMachines([machine("build", { state, ...more })])[0];
+  assert.equal(m.load(c("unreachable"), NOW), null);
+  assert.equal(m.silence(c("unreachable", { last_seen: ago(200) }), NOW), "no answer for 3h");
+  assert.equal(m.silence(c("unreachable", { last_seen: null }), NOW), "no answer yet");
+  assert.equal(m.silence(c("needs_login"), NOW), "you need to log in");
+  assert.equal(m.silence(c("a state from a newer Fleet"), NOW), "no answer for 1m");
+  assert.equal(c("unreachable", { problem: "ssh: connect to host build port 22: Operation timed out" }).problem, "connect to host build port 22: Operation timed out");
+  assert.equal(c("needs_login", { problem: "ann@build.example: Permission denied (publickey)." }).problem, "••• Permission denied (publickey).");
+});
+
+test("an account knows the computers it is signed in on", () => {
+  const [a] = m.readAccounts({ accounts: [account("a", "a", [], { homes_now: [{ id: "1" }, { id: "2", machine: "build" }, { id: "3", machine: "build" }] })] }, NOW);
+  assert.deepEqual(a.machines, [null, "build"]);
+});
+
 test("only a limit that is reached says 100%", () => {
   assert.equal(room(limit("w", 70)).percent, 70);
   assert.equal(room(limit("w", 99.8)).percent, 99);

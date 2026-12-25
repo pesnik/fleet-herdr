@@ -1,24 +1,28 @@
 // Fleet in Herdr: what needs you, then every account with how much of its limits is used
-// and the sessions using it. It only reads (`fleet sessions`, `fleet status`); it never
-// moves work, switches an account or opens a sign-in file.
+// and the sessions using it, and the computers Fleet knows. It only reads (`fleet sessions`,
+// `fleet status`, `fleet machines`); it never moves work, switches an account or opens a
+// sign-in file. A click goes to a session, or opens a terminal on a computer.
 
 import { PathBuilder, View, div, svg } from "gpui-kit";
 import { HoverCard, h_flex, v_flex } from "gpui-base";
-import { agents, checking, exec, home, layout, nextCommand, props, run, settings, shared, terminals, theme, window } from "herdr";
+import { agents, checking, exec, home, layout, machines, nextCommand, panes, props, run, settings, shared, spaces, terminals, theme, window } from "herdr";
 import * as m from "./model.js";
 
-// Sessions are read as often as m.pause says, limits less often: they move slowly. Both only
-// while someone can see the panel.
+// Sessions are read as often as m.pause says, limits less often: they move slowly. All of it
+// only while someone can see the panel.
 const ACCOUNTS_EVERY = 120_000;
+const MACHINES_EVERY = 60_000;
 const STALE = 180_000;
 const NARROW = 270; // px; below it a row keeps its name and a limit its number
 const SPINNER = "mods/workspace-chrome/spinner.svg";
+const picture = (machine) => svg(`mods/workspace-chrome/${machine.name ? "server" : "monitor"}.svg`); // Herdr's own
 const WIDTH = 320; // as in mod.json, until the panel had another
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const tilde = (path) => (path.startsWith(home()) ? `~${path.slice(home().length)}` : path);
 const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+const tall = () => globalThis.window.viewport_size().height / (settings().zoom || 1); // the window
 
 // The width to open at again, for each layout.
 const widthKey = () => `width ${shared("layout")}`;
@@ -42,15 +46,18 @@ export default class Fleet extends View {
   init(_props, cx) {
     this.folded = new Set();
     this.found = {};
-    this.next = 0;
+    this.next = this.nextVisit = 0;
     // The last reading, so the panel has something to show (with its age) while Fleet looks.
     try { this.data = JSON.parse(localStorage.getItem("last")); } catch { /* unreadable: read again */ }
     if (!Array.isArray(this.data?.sessions)) this.data = { sessions: null, sessionsAt: 0, accounts: [], accountsAt: 0 };
+    this.data.machines ??= [];
     if (checking()) return;
     cx.spawn(async () => { for (;;) if (await nextCommand() === "fold") this.fold(); });
     this.read(cx);
+    this.visit(cx);
     cx.timer.every(5_000, (cx) => {
       if (!window()?.visible) return;
+      if (Date.now() >= this.nextVisit) this.visit(cx);
       if (Date.now() >= this.next) this.read(cx);
       else if (Date.now() - this.drawn > 30_000) cx.notify(); // the ages
     });
@@ -111,6 +118,7 @@ export default class Fleet extends View {
             : await this.ask(["status", "--json"]);
           this.data.accountsAt = Date.now();
           this.data.accounts = m.readAccounts(status, this.data.accountsAt);
+          if (asked) this.visit(cx); // that asked the other computers too
         }
         this.error = null;
         try { localStorage.setItem("last", JSON.stringify(this.data)); } catch { /* only the next start is slower */ }
@@ -125,6 +133,40 @@ export default class Fleet extends View {
       }
       cx.notify();
     });
+  }
+
+  // The other computers. Fleet asks each once a minute at most, whoever wants to know. That
+  // takes as long as ssh does, so nothing else waits for it.
+  visit(cx) {
+    if (this.visiting) return;
+    this.visiting = true;
+    this.nextVisit = Date.now() + MACHINES_EVERY;
+    cx.spawn(async (cx) => {
+      try {
+        await this.call(["machines", "check", "--due", "--json"], 90_000);
+        this.data.machines = m.readMachines(await this.ask(["machines", "--all", "--json"]));
+      } catch { /* a Fleet from before it knew other computers; if there is none, read() says so */ }
+      this.visiting = false;
+      cx.notify();
+    });
+  }
+
+  // To another computer: into a space Herdr has there if it knows it too, else into a terminal
+  // through Fleet, which knows the way. One that is open is shown again.
+  go(c) {
+    const same = (name) => name?.toLowerCase() === c.name.toLowerCase();
+    const known = machines().find((x) => same(x.name));
+    if (known) {
+      const space = spaces().find((s) => s.machine === known.name);
+      run(space ? "space.select" : "space.new", space ? { id: space.id } : { machine: known.name });
+      return;
+    }
+    const argv = [this.fleet ?? "fleet", "machines", "shell", c.name];
+    const space = spaces().find((s) => !s.machine && s.named && same(s.name));
+    const open = space && panes().find((p) => space.tabs.some((tab) => tab.id === p.tab) && !p.program?.shell);
+    if (open) run("pane.focus", { terminal: open.terminal });
+    else if (space) run("tab.new", { space: space.id, argv });
+    else run("space.new", { name: c.name, machine: "", argv });
   }
 
   // Which of the sessions run in this window's terminals, to go there on a click.
@@ -168,9 +210,13 @@ export default class Fleet extends View {
     return s.since ? `${what} for ${m.duration(now - s.since)}` : what;
   }
 
+  account(s) {
+    return this.data.accounts.find((a) => a.id === s.account);
+  }
+
   // Why a session needs the person, and what there is to go on with (known: it stands above).
   why(s, now, known = false) {
-    const account = this.data.accounts.find((a) => a.id === s.account);
+    const account = this.account(s);
     const r = m.tightest(account, now)?.room;
     return [s.status === "limited" ? `${cap(s.limit ?? "usage")} limit${s.resets > now ? `, resets in ${m.duration(s.resets - now)}` : ""}` : "Waiting for you",
       ...(known ? [] : [account?.name ?? s.accountName, s.status !== "limited" && r && !r.old ? `${r.percent}% used` : null])].filter(Boolean).join(" · ");
@@ -183,13 +229,15 @@ export default class Fleet extends View {
     return box.child(div().size(7).rounded_full().border(1.5).border_color(t.idle ?? t.dim));
   }
 
-  // One line; two when there is a reason to give, or another computer to name.
-  row(t, s, now, why = null) {
+  // One line; two when there is a reason to give, or another computer to name. there: on that
+  // computer's card, where its account is what isn't known.
+  row(t, s, now, why = null, there = false) {
     const at = this.found[s.key];
     const project = s.project === s.name ? null : s.project;
-    const where = [project, s.machine].filter(Boolean).join(" on ");
-    const below = why ?? (s.asOf ? `${where}, as of ${m.short(now - s.asOf)} ago` : s.machine ? where : null);
-    const beside = !this.narrow && (why || !s.machine) ? where : null;
+    const where = [project, there ? null : s.machine].filter(Boolean).join(" on ");
+    const below = why ?? ([there ? this.account(s)?.name ?? s.accountName : s.machine ? where : null,
+      s.asOf ? `as of ${m.short(now - s.asOf)} ago` : null].filter(Boolean).join(", ") || null);
+    const beside = !this.narrow && (why || there || !s.machine) ? where : null;
     return h_flex().id(`session-${s.key}`).flex_none().px(8).py(4).gap(8).rounded(7).line_height("19px")
       .role(at ? "button" : "list_item").accessibility_label(`${s.name}: ${this.how(s, now)}`)
       .tooltip([this.how(s, now), `${s.machine ? `${s.machine}:` : ""}${tilde(s.cwd)}`, at ? "click to go to it" : null].filter(Boolean).join(" · "))
@@ -268,6 +316,60 @@ export default class Fleet extends View {
       .child(this.bar(t, tight?.room)).child(this.used(t, tight?.room));
   }
 
+  // A computer Fleet knows: how busy it is, or why nobody can tell.
+  machine(t, c, sessions, now) {
+    const r = m.load(c, now), name = c.name ?? "This computer";
+    const row = h_flex().id(`machine-${c.name ?? ""}`).w_full().h(22).px(8).gap(8).items_center().rounded(7).text_size(11.5).hover((h) => h.bg(t.hover))
+      .role(c.name ? "button" : "list_item").accessibility_label(`${name}: ${r?.words ?? m.silence(c, now)}`)
+      .when(Boolean(c.name), (el) => el.cursor_pointer().on_click(() => this.go(c)))
+      .child(picture(c).size(14).flex_none().text_color(t.muted))
+      .child(div().w(this.narrow ? 72 : 86).flex_none().truncate().text_color(t.foreground).child(name));
+    return this.card(t, `card-machine-${c.name ?? ""}`, this.busyness(t, c, row, now), () => this.about(t, c, sessions, now), 350).w_full();
+  }
+
+  busyness(t, c, row, now) {
+    const r = m.load(c, now);
+    return !r ? row.child(div().flex_1().min_w(0).truncate().text_right().text_color(t.muted).child(m.silence(c, now)))
+      : row.child(this.bar(t, r)).child(div().w(64).flex_none().text_right().text_color(r.old ? t.muted : t.foreground).child(r.words));
+  }
+
+  // All about one computer, for who points at it: how busy it is, what runs there and as whom.
+  about(t, c, sessions, now) {
+    const r = m.load(c, now), there = sessions.filter((s) => s.machine === c.name);
+    const accounts = this.data.accounts.filter((a) => a.machines?.includes(c.name));
+    const line = (words) => div().flex_none().px(8).pt(4).text_size(11.5).line_height("16px").text_color(t.muted).child(words);
+    const card = v_flex().flex_none()
+      .child(h_flex().h(24).flex_none().px(8).gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(c.name ?? "This computer"))
+        .when(Boolean(c.name), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted)
+          .child(r ? `answered ${m.duration(now - c.seen)} ago` : m.silence(c, now)))))
+      .when(Boolean(r), (el) => el.child(this.busyness(t, c, h_flex().h(18).flex_none().px(8).gap(8).items_center().text_size(11.5)
+        .child(div().flex_none().text_color(t.muted).child(`Load ${c.load.toFixed(1)} on ${plural(c.cores, "core")}`)), now)))
+      .when(Boolean(c.problem), (el) => el.child(line(cap(c.problem))));
+    if (!c.name) return card.child(line(`${plural(there.length, "session")} and ${plural(accounts.length, "account")} here`));
+    return card
+      .child(this.heading(t, there.length ? "Sessions there" : "No sessions there"))
+      .children(there.map((s) => this.row(t, s, now, m.needsYou(s) ? this.why(s, now) : null, true)))
+      .when(accounts.length > 0, (el) => el.child(this.heading(t, "Accounts there")).children(accounts.map((a) => this.other(t, a, now))))
+      .when(Boolean(c.fleet), (el) => el.child(line(`Fleet ${c.fleet} there is older than here. To update it: fleet machines install ${c.name}`)))
+      .when(c.tmux === false, (el) => el.child(line("There is no tmux: work there stops when the connection does.")))
+      .child(h_flex().id("go").flex_none().mx(8).mt(10).mb(4).h(28).gap(6).items_center().justify_center().rounded(7).border(1).border_color(t.border)
+        .text_size(12).cursor_pointer().hover((h) => h.bg(t.hover)).role("button").on_click(() => this.go(c))
+        .child(svg("mods/workspace-chrome/terminal.svg").size(14).text_color(t.muted)).child(`Open a terminal on ${c.name}`));
+  }
+
+  // What shows beside a thing while someone points at it or at the card itself. Herdr builds
+  // the cards with every drawing, shown or not, so only one that can show now gets its content.
+  card(t, id, thing, content, delay = 150) {
+    const near = id === this.pointed || id === this.shown;
+    return HoverCard.new(id).anchor("right_center").open_delay(delay).close_delay(120)
+      .on_open_change((open) => { if (open) this.shown = id; else if (this.shown === id) this.shown = null; })
+      .trigger(thing.on_hover((over, cx) => { if (over && !near) { this.pointed = id; cx.notify(); } }))
+      .content(!near ? div() : h_flex().pr(6).child(v_flex().w(340).rounded(10).bg(t.popover).border(1).border_color(t.border).shadow_lg()
+        .text_size(13).text_color(t.foreground)
+        .child(v_flex().id(`in-${id}`).max_h(tall() - 24).overflow_y_scrollbar().mode("hover").p(8).child(content()))));
+  }
+
   button(t, id, label, icon, action) {
     return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(7).text_color(t.muted)
       .role("button").accessibility_label(label).tooltip(label)
@@ -291,41 +393,52 @@ export default class Fleet extends View {
   }
 
   // The folded panel: how many need you, a ring for each account in use, how many others there
-  // are. Pointing at one shows what the open panel has on it.
-  strip(t, v, now, stale) {
+  // are, and the other computers. Pointing at one shows what the open panel has on it.
+  strip(t, v, sessions, now, stale) {
     const open = () => this.fold();
     const names = this.data.accounts.map((a) => a.name), used = v.inUse.filter((g) => g.account);
-    const tallest = globalThis.window.viewport_size().height / (settings().zoom || 1) - 24;
+    const others = this.data.machines.filter((c) => c.name);
     const disc = (color, words) => h_flex().size(RING).flex_none().items_center().justify_center().rounded_full()
       .bg(`${color}26`).text_color(color).text_size(13).font_semibold().child(words);
-    const item = (id, words, picture, label, card) => HoverCard.new(`strip-${id}`).anchor("right_center").open_delay(150).close_delay(120)
-      .trigger(v_flex().id(`strip-item-${id}`).w(m.STRIP - 4).flex_none().py(5).gap(3).items_center().rounded(8)
+    const item = (id, words, image, label, content) => this.card(t, `strip-${id}`,
+      v_flex().id(`strip-item-${id}`).w(m.STRIP - 4).flex_none().py(5).gap(3).items_center().rounded(8)
         .cursor_pointer().hover((h) => h.bg(t.hover)).role("button").accessibility_label(words).on_click(open)
-        .child(picture)
-        .child(div().max_w(m.STRIP - 6).truncate().text_size(10).line_height("13px").text_color(t.muted).child(label)))
-      .content(h_flex().pr(6).child(v_flex().w(340).rounded(10).bg(t.popover).border(1).border_color(t.border).shadow_lg()
-        .text_size(13).text_color(t.foreground)
-        .child(v_flex().id(`strip-card-${id}`).max_h(tallest).overflow_y_scrollbar().mode("hover").p(8).child(card))));
+        .child(image)
+        .child(div().max_w(m.STRIP - 6).truncate().text_size(10).line_height("13px").text_color(t.muted).child(label)), content);
     const account = (g) => {
       const tight = m.tightest(g.account, now), r = tight?.room;
       const mine = v.needs.filter((s) => (s.account ?? "") === g.id);
       return item(g.id, `${g.name}: ${!r ? "room unknown" : r.level === "full" ? "at its limit" : `${r.percent}% used`}`,
         this.ring(t, tight, now, g.rows.some(m.works)), m.brief(g.name, names),
-        this.group(t, { ...g, rows: [...mine, ...g.rows] }, now, true));
+        () => this.group(t, { ...g, rows: [...mine, ...g.rows] }, now, true));
+    };
+    const machine = (c) => {
+      const r = m.load(c, now), dot = !r || r.old ? t.dim : this.color(t, r);
+      return item(`machine-${c.name}`, `${c.name}: ${r?.words ?? m.silence(c, now)}`,
+        div().relative().flex_none().child(picture(c).size(18).text_color(t.muted))
+          .child(div().absolute().right(-3).bottom(-2).size(8).rounded_full().bg(dot).border(1.5).border_color(t.chrome)),
+        m.brief(c.name, others.map((x) => x.name)), () => this.about(t, c, sessions, now));
     };
     return v_flex().id("fleet").size_full().min_h(0).items_center().bg(t.chrome).on_size_change((_size, cx) => this.settle(cx))
       .child(h_flex().h(46).flex_none().pt(11).items_center()
         .child(this.button(t, "fleet-fold", "Expand panel", svg("mods/fleet/fold.svg").size(15), open)))
       .child(v_flex().id("fleet-strip").w_full().flex_1().min_h(0).pt(2).pb(12).gap(3).items_center().overflow_y_scrollbar().mode("hover")
         .opacity(stale ? 0.65 : 1)
-        .when(Boolean(this.error), (el) => el.child(item("error", "Fleet didn't answer", disc(t.muted, "!"), "Fleet", this.problem(t).mx(0).mt(0).bg(t.popover))))
+        .when(Boolean(this.error), (el) => el.child(item("error", "Fleet didn't answer", disc(t.muted, "!"), "Fleet", () => this.problem(t).mx(0).mt(0).bg(t.popover))))
         .when(!this.data.sessions && !this.error, (el) => el.child(v_flex().py(14).child(svg(SPINNER).size(14).text_color(t.muted).spin(900))))
         .when(v.needs.length > 0, (el) => el.child(item("needs", `${v.needs.length} need you`, disc(t.blocked, String(v.needs.length)), v.needs.length === 1 ? "needs you" : "need you",
-          v_flex().child(this.heading(t, "Needs you", t.blocked).pt(2)).children(v.needs.map((s) => this.row(t, s, now, this.why(s, now)))))))
+          () => v_flex().child(this.heading(t, "Needs you", t.blocked).pt(2)).children(v.needs.map((s) => this.row(t, s, now, this.why(s, now)))))))
         .children(used.map(account))
         .when(v.others.length > 0, (el) => el.child(item("others", `${v.others.length} ${used.length ? "other " : ""}accounts`,
           disc(t.muted, `${used.length ? "+" : ""}${v.others.length}`), used.length ? "others" : "accounts",
-          v_flex().child(this.heading(t, used.length ? "Other accounts" : "Accounts").pt(2)).children(v.others.map((a) => this.other(t, a, now)))))));
+          () => v_flex().child(this.heading(t, used.length ? "Other accounts" : "Accounts").pt(2)).children(v.others.map((a) => this.other(t, a, now)))))))
+      .when(others.length > 0, (el) => el.child(this.bottom(t, "fleet-strip-machines", (list) => list.py(6).items_center().children(others.map(machine)))));
+  }
+
+  // Below the list that fills the panel: as high as what is in it, until that is too much.
+  bottom(t, id, fill) {
+    return v_flex().w_full().flex_none().border_t(1).border_color(t.border)
+      .child(fill(v_flex().id(id).max_h(tall() * 0.4)).overflow_y_scrollbar().mode("hover"));
   }
 
   heading(t, words, color = t.muted) {
@@ -355,7 +468,7 @@ export default class Fleet extends View {
     const block = m.ownBlock(layout());
     if (block && m.isStrip(block.size.px)) {
       this.narrow = false; // its cards aren't
-      return this.strip(t, v, now, stale);
+      return this.strip(t, v, sessions, now, stale);
     }
     return v_flex().id("fleet").size_full().min_h(0).bg(t.chrome).text_size(13).text_color(t.foreground)
       .on_size_change(({ width }, cx) => {
@@ -381,6 +494,9 @@ export default class Fleet extends View {
         .child(v_flex().flex_none().opacity(stale ? 0.65 : 1)
           .when(v.needs.length > 0, (el) => el.child(this.heading(t, "Needs you", t.blocked)).children(v.needs.map((s) => this.row(t, s, now, this.why(s, now)))))
           .children(v.inUse.map((g) => this.group(t, g, now)))
-          .when(v.others.length > 0, (el) => el.child(this.heading(t, "Other accounts").mt(6)).children(v.others.map((a) => this.other(t, a, now))))));
+          .when(v.others.length > 0, (el) => el.child(this.heading(t, "Other accounts").mt(6)).children(v.others.map((a) => this.other(t, a, now))))))
+      // Below the list, not in it: they stay in sight however long that gets.
+      .when(this.data.machines.length > 0, (el) => el.child(this.bottom(t, "fleet-machines", (list) => list.px(8).pb(8)
+        .child(this.heading(t, "Machines").pt(8)).children(this.data.machines.map((c) => this.machine(t, c, sessions, now))))));
   }
 }

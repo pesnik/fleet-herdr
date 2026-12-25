@@ -1,9 +1,12 @@
-// What the panel shows, worked out from `fleet sessions --json` and `fleet status --json`.
+// What the panel shows, worked out from `fleet sessions`, `fleet status` and `fleet machines`.
 // Nothing in here draws or talks to Herdr, so `node --test` covers it.
 
 /** A limit read longer ago than this is shown as old. Fleet's app reads them every few
  *  minutes in the background, and the panel asks for what it read. */
 export const OLD = 600_000;
+
+/** A computer that answered longer ago than this may be different by now, as Fleet sees it. */
+export const LATE = 300_000;
 
 const time = (t) => Date.parse(t ?? "") || null;
 const text = (s) => (typeof s === "string" && s.trim() ? s.trim() : null);
@@ -36,6 +39,8 @@ export function readAccounts(status, at) {
     name: text(a.label) ?? text(a.name) ?? a.account,
     plan: text(a.plan),
     signedIn: (a.homes_now ?? []).length > 0,
+    // The computers it is signed in on, null for this one.
+    machines: [...new Set((a.homes_now ?? []).map((h) => h.machine ?? null))],
     limits: (a.limits ?? []).map((l) => ({
       name: text(l.name) ?? l.native_kind ?? "limit",
       used: l.percent ?? null,
@@ -44,6 +49,42 @@ export function readAccounts(status, at) {
       readAt: at - (l.age_secs ?? 0) * 1000,
     })),
   }));
+}
+
+/** The computers Fleet knows, this one (without a name) first, or none if there is only this one.
+ *  A paused one stays out of every list, as in Fleet. */
+export function readMachines(list) {
+  const all = (list ?? []).filter((c) => c.state !== "paused").map((c) => ({
+    name: c.here ? null : c.name,
+    state: c.state ?? "never",
+    problem: text(c.problem) && problem(c.problem),
+    seen: time(c.last_seen),
+    load: c.load ?? null,
+    cores: c.cores ?? null,
+    fleet: c.outdated ? text(c.fleet) : null, // Fleet's version there, if it is an older one
+    tmux: c.tmux ?? null,
+  }));
+  return all.some((c) => c.name) ? all : [];
+}
+
+/** How busy a computer was when it last answered, in the words of Fleet's own window, and as a
+ *  part to draw. Null when it doesn't answer, or didn't say. */
+export function load(machine, now) {
+  if (!(machine.cores > 0) || machine.load == null || !["ok", "late"].includes(machine.state)) return null;
+  const share = machine.load / machine.cores;
+  return {
+    used: Math.min(100, share * 100),
+    words: share < 0.25 ? "idle" : share < 0.6 ? "has room" : share < 1 ? "busy" : "overloaded",
+    level: share < 1 ? "ok" : "low", // never "full": it still works, only slower
+    old: now - (machine.seen ?? 0) > LATE,
+  };
+}
+
+/** What to say about a computer with no load to show. */
+export function silence(machine, now) {
+  const since = machine.seen ? ` for ${short(now - machine.seen)}` : " yet";
+  return { ok: "answers", late: "not asked lately", never: "not asked yet", needs_login: "you need to log in",
+    no_fleet: "Fleet isn't there", bad_answer: "its answer is unclear" }[machine.state] ?? `no answer${since}`;
 }
 
 export const needsYou = (s) => !s.asOf && (s.status === "waiting" || s.status === "limited");
@@ -189,7 +230,7 @@ export function problem(error) {
   const line = String(error?.message ?? error).split("\n").map((l) => l.trim()).filter(Boolean)[0] ?? "";
   const late = /took longer than (\d+ ?m?s)\b/.exec(line);
   if (late) return `No answer in ${late[1]}`;
-  return line.replace(/^(`herdr\.\w+`|Error|fleet): */i, "").replace(/[^\s@]+@[^\s@]+/g, "•••") || "It gave no reason";
+  return line.replace(/^(`herdr\.\w+`|Error|fleet|ssh): */i, "").replace(/[^\s@]+@[^\s@]+/g, "•••") || "It gave no reason";
 }
 
 /** Did a program fail to start because it isn't there? */
