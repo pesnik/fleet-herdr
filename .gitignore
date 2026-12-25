@@ -1,0 +1,5 @@
+# Herdr writes these next to a mod for editors.
+mods/*/gpui-kit.d.ts
+mods/*/herdr.d.ts
+mods/*/jsconfig.json
+.DS_Store

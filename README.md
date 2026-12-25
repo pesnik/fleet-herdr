@@ -1,0 +1,68 @@
+# Fleet for Herdr
+
+A panel for the [Herdr desktop app](https://herdr.dev) that shows what
+[Fleet](https://github.com/pesnik/fleet) knows: which of your coding agents need you, every
+account with the room it has left, and the sessions using it.
+
+- **Needs you** is on top: sessions that ask something, then those stopped at a limit, with
+  the time it resets.
+- **Your accounts**, the one that runs out first on top. A bar fills with what is used
+  (green, orange from 80%, red at the limit); the number is what is left, and beside it the
+  time until it resets.
+- **Their sessions**, on this computer and on the others Fleet knows. One that runs in this
+  Herdr window is a click away.
+- **Other accounts**: signed in and not in use, the one with the most room first.
+
+Numbers that may be out of date are faded and say how old they are.
+
+The panel only reads. It never moves work, switches an account or opens a sign-in file.
+
+## Install
+
+You need Fleet (`brew install pesnik/tap/fleet`, then `fleet setup`) and the Herdr app. Tried
+with Fleet 0.9.0 and Herdr 0.1.21 on macOS.
+
+```sh
+ln -s "$PWD/mods/fleet" ~/.config/herdr-app/mods/fleet           # in this folder
+herdr-app do layout.clone '{"name":"main","as":"fleet"}'         # with Herdr open
+```
+
+The second line is there because Herdr's own layouts can't hold extra panels. It copies the
+standard one as `fleet` and switches to it, and Herdr docks the panel on the right.
+`ctrl-shift-l` steps through the layouts. The copy is yours, so Herdr's later changes to its
+standard layout don't reach it.
+
+Herdr docks a panel only the first time it sees it. To put it back later, add this as the
+last of the root's `children` in `~/.config/herdr-app/layouts/<name>.json`:
+
+```json
+{ "type": "block", "size": { "px": 320 }, "content": { "mod": "fleet" } }
+```
+
+To remove it, switch to another layout, then delete `layouts/fleet.json` and `mods/fleet`
+(the link) in `~/.config/herdr-app`.
+
+Is Fleet somewhere unusual? Name it in the panel's block in the layout file:
+`"content": { "mod": "fleet", "props": { "fleet": "/path/to/fleet" } }`.
+
+## What it runs and keeps
+
+- `fleet sessions --json` every minute and `fleet status --json` every other minute, only
+  while the window can be seen. The button at the top also asks each agent for its limits
+  again (`fleet status --refresh`: the agent's own usage command, no model call).
+- `ps`, for process numbers only, to find which session runs in which terminal.
+- The last answer, so the panel isn't empty after a start: names of sessions, accounts and
+  folders, in `~/.config/herdr-app/data/fleet`. No email addresses. The panel sends nothing
+  anywhere.
+
+## Work on it
+
+```sh
+npm test                                            # the logic (mods/fleet/model.js), no Herdr needed
+herdr-app check mods/fleet                          # loads the panel once and reports what is wrong
+touch -h ~/.config/herdr-app/mods/fleet             # Herdr doesn't notice edits behind a link by itself
+```
+
+`model.js` decides what is shown and in which order, `main.js` draws it.
+
+Apache-2.0. Not affiliated with Herdr or Anthropic.

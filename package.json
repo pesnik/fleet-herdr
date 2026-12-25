@@ -1,0 +1,7 @@
+{
+  "name": "fleet-herdr",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": { "test": "node --test" }
+}
