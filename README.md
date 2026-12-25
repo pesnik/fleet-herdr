@@ -21,7 +21,7 @@ fleet setup                        # follows the accounts it finds; shows each c
 Then give this line to an agent:
 
 ```
-Read ~/.config/herdr-app/AGENTS.md, then add this mod: herdr.dev/mods/pesnik/fleet-herdr
+Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/pesnik/fleet-herdr
 ```
 
 It reads the panel's files, copies them into Herdr's folder, and the panel stands on the right.
