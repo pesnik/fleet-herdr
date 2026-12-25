@@ -1,4 +1,4 @@
-// What the panel shows, worked out from `fleet sessions`, `fleet status` and `fleet machines`.
+// What the panel shows and offers, worked out from Fleet's answers.
 // Nothing in here draws or talks to Herdr, so `node --test` covers it.
 
 /** A limit read longer ago than this is shown as old. Fleet's app reads them every few
@@ -9,6 +9,7 @@ export const OLD = 600_000;
 export const LATE = 300_000;
 
 const time = (t) => Date.parse(t ?? "") || null;
+export const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const text = (s) => (typeof s === "string" && s.trim() ? s.trim() : null);
 const folder = (path) => text(String(path ?? "").split(/[\\/]/).filter(Boolean).pop());
 
@@ -16,6 +17,9 @@ const folder = (path) => text(String(path ?? "").split(/[\\/]/).filter(Boolean).
 export function readSessions(list) {
   return (list ?? []).map((s) => ({
     key: `${s.machine ?? ""}/${s.session_id}`,
+    id: s.session_id,
+    agent: s.agent ?? null,
+    pane: s.pane?.id ? { mux: s.pane.mux, id: s.pane.id } : null,
     name: text(s.name) ?? folder(s.cwd) ?? "untitled",
     project: text(s.project?.name),
     cwd: s.cwd ?? "",
@@ -36,9 +40,14 @@ export function readSessions(list) {
 export function readAccounts(status, at) {
   return (status?.accounts ?? []).map((a) => ({
     id: a.account,
+    agent: a.agent ?? null,
     name: text(a.label) ?? text(a.name) ?? a.account,
     plan: text(a.plan),
+    // Whether the person alone runs its organization; null when Fleet doesn't know, or there is none.
+    yours: a.yours ?? null,
+    shared: String(a.account).split(":").length > 2, // it is in an organization
     signedIn: (a.homes_now ?? []).length > 0,
+    homes: (a.homes_now ?? []).map((h) => ({ id: h.id, label: h.label ?? h.id, machine: h.machine ?? null })),
     // The computers it is signed in on, null for this one.
     machines: [...new Set((a.homes_now ?? []).map((h) => h.machine ?? null))],
     limits: (a.limits ?? []).map((l) => ({
@@ -87,7 +96,7 @@ export function silence(machine, now) {
     no_fleet: "Fleet isn't there", bad_answer: "its answer is unclear" }[machine.state] ?? `no answer${since}`;
 }
 
-export const needsYou = (s) => !s.asOf && (s.status === "waiting" || s.status === "limited");
+export const needsYou = (s) => !s.asOf && (s.status === "waiting" || (s.status === "limited" && !s.waits));
 export const works = (s) => !s.asOf && ["working", "busy", "shell"].includes(s.status);
 
 /** How much of a limit is used now, or null when nobody knows (never read, or reset since). */
@@ -111,6 +120,133 @@ export function tightest(account, now) {
     if (r && (!found || r.used > found.room.used)) found = { limit, room: r };
   }
   return found;
+}
+
+/** How much room an account has, in words for a menu. */
+export function roomWords(account, now) {
+  const tight = tightest(account, now);
+  if (!tight) return "room unknown";
+  if (tight.room.level !== "full") return `${tight.room.percent}% used`;
+  return tight.limit.resets > now ? `full, back in ${duration(tight.limit.resets - now)}` : "at its limit";
+}
+
+/** What `fleet pick` says about each account: how Fleet may suggest it, and which one is next
+ *  for its agent, where there is more than one to choose from. */
+export function readPicks(list) {
+  const picks = {}, next = {}, many = {};
+  (list ?? []).forEach((p, at) => {
+    const reason = text(p.reason);
+    picks[p.account] = { at, reason, verdict: p.verdict, next: false,
+      policy: p.verdict === "never" ? "never" : p.verdict === "ask_first" || reason?.includes("ask before") ? "ask" : "ok" };
+    if (p.verdict !== "not_signed_in") many[p.agent] = (many[p.agent] ?? 0) + 1;
+    if (p.verdict === "use") next[p.agent] ??= p.account;
+  });
+  for (const [agent, account] of Object.entries(next)) picks[account].next = many[agent] > 1;
+  return picks;
+}
+
+/** Who could go on with a session: the other accounts of its agent that are signed in on its
+ *  computer, in the order Fleet would pick them. */
+export function targets(s, accounts, picks) {
+  const at = (a) => picks[a.id]?.at ?? Infinity;
+  return accounts.filter((a) => a.id !== s.account && a.agent === s.agent && a.machines.includes(s.machine))
+    .sort((a, b) => at(a) - at(b) || a.name.localeCompare(b.name));
+}
+
+/** What Fleet suggests (`fleet stuck`). Its steps come as commands; only the kinds the panel knows
+ *  go through, as arguments for Fleet. `quiet`: nothing to answer, so no terminal. */
+export function readSteps(stuck) {
+  return (stuck?.suggestions ?? []).map((s) => ({
+    id: s.id, what: s.situation, key: s.session_id ? `${s.machine ?? ""}/${s.session_id}` : null,
+    title: text(s.title) ?? "untitled", why: text(s.why) ?? "", cwd: s.machine ? null : text(s.cwd),
+    choices: (s.choices ?? []).flatMap((c) => {
+      if (c.step === "wait") return [{ label: c.label, args: ["stuck", "--dismiss", s.id], quiet: true }];
+      const [program, verb] = c.command ?? [];
+      return c.step === "move" && program === "fleet" && verb === "continue" ? [{ label: c.label, args: c.command.slice(1), quiet: false }] : [];
+    }),
+  }));
+}
+
+/** The sessions with Fleet's step for each. One at a limit that Fleet was asked about and has no
+ *  step for was put off: the person said they wait. */
+export function withSteps(sessions, steps, asked) {
+  const by = new Map(steps.map((x) => [x.key, x])), knew = new Set(asked);
+  return sessions.map((s) => ({ ...s, step: by.get(s.key) ?? null,
+    waits: s.status === "limited" && s.resets != null && knew.has(s.key) && !by.has(s.key) }));
+}
+
+/** Suggestions about no session that needs someone: little room left, or a limit that is over. */
+export const asides = (steps) => steps.filter((x) => x.what === "running_low" || x.what === "can_go_on");
+
+/** Can Fleet show a session's screen here? It must run in something that lets it. */
+export function showable(s, version) {
+  if (s.asOf) return false;
+  if (s.machine) return true; // Fleet looks there, and says so if it can't
+  return s.pane?.mux === "tmux" || (Boolean(s.pane) && atLeast(version, SHOWS_PANES));
+}
+
+/** From this Fleet on, `fleet show` opens panes of herdr too, and `fleet continue` needs no account. */
+export const SHOWS_PANES = "0.11.0";
+export function atLeast(version, wanted) {
+  const [a, b] = [version ?? "0", wanted].map((v) => v.split(".").map((n) => parseInt(n, 10) || 0));
+  for (let i = 0; i < b.length; i++) if ((a[i] ?? 0) !== b[i]) return (a[i] ?? 0) > b[i];
+  return true;
+}
+
+/** Recent conversations, running or ended. */
+export function readRecent(list) {
+  return (list ?? []).map((c) => ({ id: c.session_id, key: `/${c.session_id}`, title: text(c.title) ?? "untitled", agent: c.agent ?? null,
+    project: folder(c.project), cwd: text(c.project), account: c.account ?? null, accountName: text(c.account_name), alive: Boolean(c.alive), ended: !c.alive,
+    at: time(c.last_ts), machine: null }));
+}
+
+/** Opens an ended conversation again where it was. Before that needed no account, it was named. */
+export const again = (c, version) => ["continue", c.id, ...(atLeast(version, SHOWS_PANES) || !c.account ? [] : ["--as", c.account])];
+
+/** Projects Fleet has seen work in, the last used one first. */
+export function readProjects(list) {
+  return (list ?? []).map((p) => ({ key: p.key, name: text(p.name) ?? p.key, working: p.working ?? 0, at: time(p.last_used) }))
+    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+}
+
+/** Where Fleet would start work (`fleet where`), the best place first. */
+export function readSpots(where) {
+  return (where?.spots ?? []).map((s) => {
+    const why = (s.why ?? []).map(String), load = why.find((w) => /^(idle|has room|busy|overloaded):/.test(w));
+    return { machine: s.machine ?? null, account: s.account, agent: s.agent ?? null, name: text(s.name) ?? s.account, verdict: s.verdict,
+      theirs: s.yours === false, background: Boolean(s.background), load: load?.split(":")[0] ?? null, why,
+      folders: (s.folders ?? []).map((f) => ({ path: f.path, branch: text(f.branch), working: f.working ?? 0 })) };
+  });
+}
+
+/** What someone typed as a task, as one line that is no flag: it goes through a terminal, where a
+ *  line break would press Enter. */
+export const asLine = (task) => task.replace(/[\s\p{Cc}]+/gu, " ").replace(/^[- ]+/, "").trim().slice(0, 8000);
+
+/** Names for accounts, as typed ("work, personal"), in Fleet's words ("codex:work"). */
+export const asNames = (typed, agent) => typed.split(",").map((n) => n.trim()).filter(Boolean).map((n) => `${agent}:${n}`);
+
+/** A computer to add, as typed (a name from the ssh config, or user@host), as arguments. */
+export function asMachine(typed) {
+  const said = typed.trim(), name = said.split("@").pop().replace(/[^\w.-]/g, "-").replace(/^-+/, "");
+  return name === said ? [name] : [`--ssh=${said}`, name];
+}
+
+/** Usage by day with the days nothing happened, oldest first. */
+export function readDays(rows, count, now) {
+  const by = new Map((rows ?? []).map((r) => [r.key, r]));
+  return Array.from({ length: count }, (_, i) => {
+    const d = new Date(now); // by the calendar: a day is not always 24 hours
+    d.setDate(d.getDate() - (count - 1 - i));
+    const key = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+    return { key, requests: by.get(key)?.requests ?? 0, output: by.get(key)?.output_tokens ?? 0 };
+  });
+}
+
+/** 950, 1.2K, 34M: as Fleet's own window writes large numbers. */
+export function num(n) {
+  for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) if (n >= size) return `${(n / size).toFixed(n >= 100 * size ? 0 : 1)}${unit}`;
+  return String(n ?? 0);
 }
 
 /** When this account was last read, if that is too long ago to rely on; else null. */
@@ -157,16 +293,37 @@ export function arrange(sessions, accounts, now) {
  *  longer when it is slow, so that asking doesn't keep the computer busy. */
 export const pause = (took) => Math.min(120_000, Math.max(15_000, 20 * took));
 
-/** The folded panel's width, and what counts as folded: as in Herdr's own sidebar, which
- *  also folds when its edge is dragged this far. */
-export const STRIP = 56;
-export const isStrip = (px) => px < 160;
+/** How the panel stands, by its width: open, folded to a strip (as Herdr's own sidebar, which also
+ *  folds when its edge is dragged this far), or put away, with only an edge to bring it back by. */
+export const STRIP = 56, EDGE = 12;
+export const stands = (px) => (px < (EDGE + STRIP) / 2 ? "edge" : px < 160 ? "strip" : "open");
 
 /** The panel's block in a Herdr layout, if it stands in a row and so has a width to fold. */
 export function ownBlock(node) {
   for (const child of node?.children ?? []) {
     if (child.content?.mod === "fleet") return node.type === "row" && child.size?.px ? child : null;
     const found = ownBlock(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** The margin Herdr's layouts leave right of the work, if the panel stands beside it: the edge of a
+ *  panel that is put away takes its place, so that nothing but a margin stays. */
+export function marginBeside(node) {
+  const at = (node?.children ?? []).findIndex((child) => child.content?.mod === "fleet");
+  if (at > 0) return findNode(node.children[at - 1], "sheet-right-margin");
+  for (const child of at < 0 ? node?.children ?? [] : []) {
+    const found = marginBeside(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = findNode(child, id);
     if (found) return found;
   }
   return null;
@@ -180,6 +337,13 @@ export function brief(name, all = []) {
   if (mine.length < 2 || mine.join(" ").length <= 8) return name.split(" · ")[0];
   const others = new Set(all.filter((n) => n !== name).flatMap(words));
   return mine.find((w) => !others.has(w)) ?? mine[0];
+}
+
+/** The terminal of another computer's session in this window, if Herdr shows that computer too. */
+export function farTerminal(s, addresses) {
+  if (!s.machine || s.pane?.mux !== "hc") return null;
+  const own = `${s.machine}/${s.pane.id}`.toLowerCase();
+  return addresses.find((a) => a.toLowerCase() === own) ?? null;
 }
 
 /** Which Herdr terminal each session on this computer runs in. `ps` is the output of

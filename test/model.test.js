@@ -181,8 +181,18 @@ test("the panel finds its own block, and only where it has a width to fold", () 
   assert.equal(m.ownBlock(null), null);
 });
 
-test("folded is what Herdr's sidebar calls folded", () => {
-  assert.deepEqual([m.STRIP, 159, 160, 320].map(m.isStrip), [true, true, false, false]);
+test("how the panel stands: folded is what Herdr's sidebar calls folded, and it can be put away", () => {
+  assert.deepEqual([12, 33, 34, 56, 159, 160, 320].map(m.stands), ["edge", "edge", "strip", "strip", "strip", "open", "open"]);
+});
+
+test("the edge takes the place of the margin beside it, and of no other", () => {
+  const margin = { id: "sheet-right-margin", size: { px: 8 } }, fleet = { id: "f", content: { mod: "fleet" } };
+  const work = { id: "work", children: [{ id: "sheet" }, margin] };
+  assert.equal(m.marginBeside({ type: "row", children: [{ id: "sidebar" }, work, fleet] }), margin);
+  assert.equal(m.marginBeside({ type: "column", children: [{ type: "row", children: [work, fleet] }, { id: "foot" }] }), margin);
+  assert.equal(m.marginBeside({ type: "row", children: [fleet, work] }), null, "the panel is on its other side");
+  assert.equal(m.marginBeside({ type: "row", children: [work, { id: "notes" }, fleet] }), null, "something is between them");
+  assert.equal(m.marginBeside(null), null);
 });
 
 test("an account's name on the folded panel", () => {
@@ -190,4 +200,105 @@ test("an account's name on the folded panel", () => {
   assert.deepEqual(all.map((n) => m.brief(n, all)), ["acme", "personal", "work", "spare", "Initech", "openai", "my own", "a-b", ""]);
   assert.equal(m.brief("acme-personal", ["acme-personal"]), "acme"); // nothing to tell it from
   assert.equal(m.brief("acme-personal", ["acme", "personal", "acme-personal"]), "acme"); // no word of its own
+});
+
+const at = (list) => m.readSessions(list);
+
+test("a session stopped at a limit that was put off no longer needs anyone", () => {
+  const list = at([session("1", { status: "limited", limit_resets_at: later(60) }), session("2", { status: "limited", limit_resets_at: later(60) }),
+    session("new", { status: "limited", limit_resets_at: later(60) }), session("odd", { status: "limited" }), session("asks", { status: "waiting" })]);
+  const steps = m.readSteps({ suggestions: [{ id: "s1", situation: "stopped", session_id: "1", title: "one", why: "It is full.", choices: [
+    { step: "move", label: "Move to spare", command: ["fleet", "continue", "1", "--as", "spare", "--fresh"] }, { step: "wait", label: "Wait 1h" },
+    { step: "move", label: "odd", command: ["rm", "-rf", "x"] }, { step: "show", label: "Show me" }] }] });
+  assert.deepEqual(steps[0].choices, [{ label: "Move to spare", args: ["continue", "1", "--as", "spare", "--fresh"], quiet: false },
+    { label: "Wait 1h", args: ["stuck", "--dismiss", "s1"], quiet: true }]);
+  // Fleet was asked about 1, 2 and odd; "new" came after that.
+  const seen = m.withSteps(list, steps, ["/1", "/2", "/odd"]);
+  assert.deepEqual(seen.filter(m.needsYou).map((s) => s.name), ["1", "new", "odd", "asks"]);
+  assert.equal(seen[0].step, steps[0]);
+});
+
+test("the next account to use, for each agent that has a choice", () => {
+  const picks = m.readPicks([{ account: "a", agent: "x", verdict: "ask_first", reason: "week 1% used" }, { account: "b", agent: "x", verdict: "use", reason: "week 5% used" },
+    { account: "c", agent: "x", verdict: "never" }, { account: "only", agent: "y", verdict: "use" }, { account: "out", agent: "y", verdict: "not_signed_in" }]);
+  assert.deepEqual(Object.entries(picks).filter(([, p]) => p.next).map(([a]) => a), ["b"]);
+  assert.deepEqual(["a", "b", "c"].map((a) => picks[a].policy), ["ask", "ok", "never"]);
+  assert.deepEqual(m.readPicks(null), {});
+});
+
+test("who can go on with a session: its agent's other accounts, on its computer", () => {
+  const here = { id: "h", label: ".x" }, there = { id: "t", label: ".x", machine: "m" };
+  const accounts = m.readAccounts({ accounts: [account("a1", "own", [], { agent: "x", homes_now: [here] }), account("full", "full", [], { agent: "x", homes_now: [here] }),
+    account("free", "free", [], { agent: "x", homes_now: [here, there] }), account("far", "far", [], { agent: "x", homes_now: [there] }),
+    account("else", "else", [], { agent: "y", homes_now: [here] })] }, NOW);
+  const picks = m.readPicks([{ account: "free", agent: "x", verdict: "use" }, { account: "full", agent: "x", verdict: "blocked" }]);
+  const names = (more) => m.targets(at([session("1", { agent: "x", ...more })])[0], accounts, picks).map((a) => a.name);
+  assert.deepEqual(names({}), ["free", "full"]);
+  assert.deepEqual(names({ machine: "m" }), ["free", "far"]);
+});
+
+test("a screen is only offered where Fleet can show it", () => {
+  const can = (more, version) => m.showable(at([session("1", more)])[0], version);
+  assert.equal(can({}, "0.12.0"), false, "in a terminal of its own");
+  assert.equal(can({ pane: { mux: "tmux", id: "%1" } }, "0.8.0"), true);
+  assert.deepEqual([null, "0.10.9", "0.11.0", "1.0"].map((v) => can({ pane: { mux: "herdr", id: "w1:p1" } }, v)), [false, false, true, true]);
+  assert.equal(can({ machine: "m" }, "0.8.0"), true);
+  assert.equal(can({ machine: "m", as_of: ago(9) }, "0.11.0"), false);
+});
+
+test("another computer's session is found if Herdr shows that computer as well", () => {
+  const [s] = at([session("1", { machine: "Build", pane: { mux: "hc", id: "t3" } })]);
+  assert.equal(m.farTerminal(s, ["t3", "build/t3"]), "build/t3");
+  assert.equal(m.farTerminal(s, ["t3"]), null);
+  assert.equal(m.farTerminal(at([session("1", { pane: { mux: "hc", id: "t3" } })])[0], ["t3"]), null, "here its process says more");
+});
+
+test("a task becomes one line that is no flag", () => {
+  assert.equal(m.asLine("  --fix it\n\tthen \u001b[31mtest\r\n"), "fix it then [31mtest");
+  assert.equal(m.asLine(" - \n"), "");
+  assert.deepEqual(m.asNames("work, , personal ", "codex"), ["codex:work", "codex:personal"]);
+});
+
+test("the best places for new work, with what is known about them", () => {
+  const [a, b] = m.readSpots({ spots: [{ account: "a", name: "work", verdict: "use", yours: false, background: true, machine: "build", why: ["the code is here", "idle: load 0.2 on 8 cores"],
+    folders: [{ path: "/w/shop", branch: "main", working: 1 }] }, { account: "b", why: [] }] });
+  assert.deepEqual([a.load, a.theirs, a.machine, a.folders[0].branch], ["idle", true, "build", "main"]);
+  assert.deepEqual([b.load, b.theirs, b.name, b.folders], [null, false, "b", []]);
+});
+
+test("usage by day includes the days without any", () => {
+  const days = m.readDays([{ key: "2029-12-30", requests: 4, output_tokens: 9 }], 3, new Date(2030, 0, 1, 0, 30).getTime());
+  assert.deepEqual(days.map((d) => [d.key, d.requests]), [["2029-12-30", 4], ["2029-12-31", 0], ["2030-01-01", 0]]);
+  assert.deepEqual([0, 950, 1234, 123456, 45_600_000, 2.1e9].map(m.num), ["0", "950", "1.2K", "123K", "45.6M", "2.1B"]);
+});
+
+test("room in words for a menu", () => {
+  const words = (...l) => m.roomWords(m.readAccounts({ accounts: [account("a", "a", l)] }, NOW)[0], NOW);
+  assert.equal(words(limit("5-hour", 10), limit("weekly", 39)), "39% used");
+  assert.equal(words(limit("weekly", 100)), "full, back in 1h 30m");
+  assert.equal(words(limit("weekly", 100, { resets_at: null })), "at its limit");
+  assert.equal(words(), "room unknown");
+});
+
+test("an ended conversation opens again where it was, also with an older Fleet", () => {
+  const [c, odd] = m.readRecent([{ session_id: "1", account: "a", alive: false }, { session_id: "2" }]);
+  assert.equal(c.ended, true);
+  assert.deepEqual(m.again(c, "0.11.0"), ["continue", "1"]);
+  assert.deepEqual(m.again(c, "0.10.0"), ["continue", "1", "--as", "a"]);
+  assert.deepEqual(m.again(odd, null), ["continue", "2"], "Fleet says what is missing");
+});
+
+test("projects: the last used one first", () => {
+  assert.deepEqual(m.readProjects([{ key: "a", last_used: ago(9) }, { key: "b", name: "shop", last_used: ago(2), working: 1 }, { key: "c" }]).map((p) => [p.name, p.working]), [["shop", 1], ["a", 0], ["c", 0]]);
+});
+
+test("a computer to add is a name ssh knows, or an address that gets a name", () => {
+  assert.deepEqual(m.asMachine(" build "), ["build"]);
+  assert.deepEqual(m.asMachine("ann@build.example.com"), ["--ssh=ann@build.example.com", "build.example.com"]);
+  assert.deepEqual(m.asMachine("-oProxyCommand=x"), ["--ssh=-oProxyCommand=x", "oProxyCommand-x"], "never a flag of its own");
+});
+
+test("recent conversations keep going without a title or a folder", () => {
+  const [c] = m.readRecent([{ session_id: "1", title: null, project: "/w/shop", last_ts: ago(3), alive: true }]);
+  assert.deepEqual([c.title, c.project, c.alive, c.at], ["untitled", "shop", true, NOW - 180000]);
 });

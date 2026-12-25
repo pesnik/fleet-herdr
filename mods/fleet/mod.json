@@ -2,5 +2,12 @@
   "place": "right",
   "size": 320,
   "title": "Fleet",
-  "palette": [{ "title": "Fold or expand Fleet", "command": "fleet.fold", "group": "Fleet", "words": "panel strip hide show right sidebar" }]
+  "palette": [
+    { "title": "New work…", "command": "fleet.new", "group": "Fleet", "words": "start agent task account computer" },
+    { "title": "Recent conversations…", "command": "fleet.recent", "group": "Fleet", "words": "history resume continue open again session" },
+    { "title": "Token usage…", "command": "fleet.usage", "group": "Fleet", "words": "requests days models accounts" },
+    { "title": "Ask Fleet…", "command": "fleet.ask", "group": "Fleet", "words": "question which account" },
+    { "title": "Hide or show Fleet", "command": "fleet.hide", "group": "Fleet", "words": "panel right sidebar away close" },
+    { "title": "Fold or expand Fleet", "command": "fleet.fold", "group": "Fleet", "words": "panel strip right sidebar" }
+  ]
 }
