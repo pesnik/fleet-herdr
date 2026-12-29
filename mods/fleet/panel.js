@@ -4,7 +4,7 @@
 // question to it opens in a tab, where Fleet asks.
 
 import { PathBuilder, div } from "gpui-kit";
-import { HoverCard, h_flex, v_flex } from "gpui-base";
+import { HoverCard, Input, InputState, h_flex, v_flex } from "gpui-base";
 import { agents, checking, exec, home, layout, machines, notify, panes, props, run, settings, shared, spaces, terminals, theme, window } from "herdr";
 import { bar, button, heading, icon, iconButton, level, note, plural, spinner, tilde } from "./look.js";
 import { accountRows, allRows, machineRows, sessionRows } from "./menus.js";
@@ -18,7 +18,7 @@ const MACHINES_EVERY = 60_000;
 const STALE = 180_000;
 const NARROW = 270; // px; below it a row keeps its name and a limit its number
 const WIDTH = 320; // as in mod.json, until the panel had another
-const FORM = 2; // of what is kept from the last reading
+const FORM = 3; // of what is kept from the last reading
 
 const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 const tall = () => globalThis.window.viewport_size().height / (settings().zoom || 1); // the window
@@ -45,13 +45,14 @@ const arc = (part) => {
 export class Panel extends Desk {
   init(_props, cx) {
     this.folded = new Set();
+    this.unfolded = new Set(); // accounts of which all sessions show
     this.found = {};
     this.changing = this.next = this.nextVisit = 0;
     // The last reading, so the panel has something to show (with its age) while Fleet looks.
     try { this.data = JSON.parse(localStorage.getItem("last")); } catch { /* unreadable: read again */ }
     if (this.data?.form !== FORM) this.data = { form: FORM, sessions: null, sessionsAt: 0, accounts: [], accountsAt: 0, picks: {}, steps: [], asked: [], agents: {}, nameless: [], found: 0, machines: [], paused: [] };
     if (checking()) return;
-    this.listen(cx, { fold: () => this.fold(), hide: () => this.hide(), new: () => this.start(), recent: () => this.recent(), usage: () => this.usage(), ask: () => this.talk() });
+    this.listen(cx, { fold: () => this.fold(), hide: () => this.hide(), new: () => this.start(), find: () => this.find(), recent: () => this.recent(), usage: () => this.usage(), ask: () => this.talk() });
     this.read(cx);
     this.visit(cx);
     cx.timer.every(5_000, (cx) => {
@@ -253,6 +254,25 @@ export class Panel extends Desk {
     open("start", { panel: this, want }, { kind: "dialog", width: 540 });
   }
 
+  // A field over the list, and what it can be narrowed down to. Again: back to everything.
+  find() {
+    if (this.finding && this.stands() === "open") return this.endFind();
+    if (this.stands() !== "open") this.stand("open");
+    if (!this.finding) {
+      const field = InputState.new({ placeholder: "Find by name, project, account, machine…" });
+      const want = this.finding = { field, like: "", kind: null, machine: undefined, at: 0 };
+      field.on("change", (_e, cx) => { want.like = field.value(); want.at = 0; cx.notify(); });
+      field.on("submit", (_e, cx) => { const s = want.rows?.[want.at]; if (s && this.way(s)) { this.endFind(); this.show(s); } cx.notify(); });
+    }
+    this.finding.field.focus();
+  }
+
+  endFind() {
+    this.finding?.field.blur();
+    this.finding?.field.release();
+    this.finding = null;
+  }
+
   recent() {
     open("recent", { panel: this }, { kind: "dialog", width: 640 });
   }
@@ -315,6 +335,7 @@ export class Panel extends Desk {
 
   // To a strip and back to the width it had, as Herdr's own sidebar does it.
   fold() {
+    this.endFind();
     this.stand(this.stands() === "open" ? "strip" : "open");
   }
 
@@ -322,6 +343,7 @@ export class Panel extends Desk {
   // no command any more, and nothing would show that somebody waits.
   hide() {
     const now = this.stands();
+    this.endFind();
     if (now !== "edge") keep("before", now);
     this.stand(now === "edge" ? kept("before") ?? "open" : "edge");
   }
@@ -353,7 +375,7 @@ export class Panel extends Desk {
 
   how(s, now) {
     const what = {
-      waiting: "Waiting for you", working: "Working", busy: "Working", shell: "Running a command", idle: "Idle",
+      waiting: "Waiting for you", working: "Working", busy: "Working", shell: "Its turn is over, a command of it still runs", idle: "Idle",
       limited: `Stopped at the ${s.limit ?? "usage"} limit${s.resets > now ? `, resets in ${m.duration(s.resets - now)}` : ""}`,
     }[s.status] ?? "Can't tell what it is doing";
     if (s.asOf) return `${what}, as of ${m.duration(now - s.asOf)} ago`;
@@ -375,6 +397,7 @@ export class Panel extends Desk {
   mark(t, s) {
     const box = h_flex().w(14).h(19).flex_none().items_center().justify_center();
     if (m.works(s)) return box.child(icon("spinner", 12).text_color(t.working).spin(900));
+    if (m.runs(s)) return box.child(icon("terminal", 11).text_color(t.muted));
     if (m.needsYou(s)) return box.child(div().size(8).rounded_full().bg(t.blocked));
     return box.child(div().size(7).rounded_full().border(1.5).border_color(t.idle ?? t.dim));
   }
@@ -397,25 +420,28 @@ export class Panel extends Desk {
   }
 
   // One line; two when there is a reason to give, or another computer to name. there: on that
-  // computer's card, where its account is what isn't known.
-  row(t, s, now, why = null, there = false) {
-    const id = `${there ? "there" : ""}${s.key}`, way = this.way(s), rows = () => sessionRows(this, s);
+  // computer's card, where its account is what isn't known. hit: found, so its account isn't either;
+  // `on` is the one Enter goes to.
+  row(t, s, now, why = null, there = false, hit = null) {
+    const id = `${there ? "there" : hit ? "hit" : ""}${s.key}`, way = this.way(s), rows = () => sessionRows(this, s);
     const project = s.project === s.name ? null : s.project;
     const where = [project, there ? null : s.machine].filter(Boolean).join(" on ");
-    const below = why ?? ([there ? this.account(s)?.name ?? s.accountName : s.machine ? where : null,
+    const below = why ?? ([there || hit ? this.account(s)?.name ?? s.accountName : s.machine ? where : null,
       s.asOf ? `as of ${m.short(now - s.asOf)} ago` : null].filter(Boolean).join(", ") || null);
-    const beside = !this.narrow && (why || there || !s.machine) ? where : null;
+    const beside = !this.narrow && (why || there || hit || !s.machine) ? where : null;
+    const long = m.isLong(s) ? div().flex_none().text_size(11).text_color(t.ansi3).child(`${Math.round(s.tokens / 1000)}k`) : null;
     const age = s.since && !s.asOf ? div().w(28).flex_none().text_right().text_size(11).text_color(t.muted).child(m.short(now - s.since)) : null;
     const end = this.dots(t, id, rows, age), steps = why ? s.step?.choices ?? [] : [];
     const line = this.withMenu(h_flex().id(`session-${id}`), id, rows).flex_none().px(8).py(4).gap(8).rounded(7).line_height("19px")
       .role(way ? "button" : "list_item").accessibility_label(`${s.name}: ${this.how(s, now)}`)
-      .tooltip([this.how(s, now), `${s.machine ? `${s.machine}:` : ""}${tilde(s.cwd)}`, way ? `click to ${way.charAt(0).toLowerCase()}${way.slice(1)}` : null].filter(Boolean).join(" · "))
-      .hover((h) => h.bg(t.hover)).when(Boolean(way), (el) => el.cursor_pointer().on_click(() => this.show(s)))
+      .tooltip([this.how(s, now), long ? "a long conversation: start something new in a new session" : null, `${s.machine ? `${s.machine}:` : ""}${tilde(s.cwd)}`, way ? `click to ${way.charAt(0).toLowerCase()}${way.slice(1)}` : null].filter(Boolean).join(" · "))
+      .when(Boolean(hit?.on), (el) => el.bg(t.selected)).hover((h) => h.bg(t.hover)).when(Boolean(way), (el) => el.cursor_pointer().on_click(() => this.show(s)))
       .child(this.mark(t, s))
       .child(v_flex().flex_1().min_w(0)
         .child(h_flex().min_w(0).gap(8)
           .child(div().min_w(0).flex_1().truncate().text_color(m.works(s) || why ? t.foreground : t.muted).child(s.name))
-          .when(Boolean(beside), (el) => el.child(div().flex_none().max_w(120).truncate().text_size(11.5).text_color(t.muted).child(beside))))
+          .when(Boolean(beside), (el) => el.child(div().flex_none().max_w(long ? 84 : 120).truncate().text_size(11.5).text_color(t.muted).child(beside)))
+          .when(Boolean(long), (el) => el.child(long)))
         .when(Boolean(below), (el) => el.child(div().min_w(0).truncate().text_size(11.5).line_height("16px").text_color(t.muted).child(below))))
       .when(Boolean(end), (el) => el.child(end));
     return steps.length ? v_flex().flex_none().child(line).child(this.steps(t, s.step).pl(30)) : line;
@@ -470,7 +496,7 @@ export class Panel extends Desk {
 
   // card: pointed at on the folded panel, so all of it shows and nothing folds.
   group(t, g, now, card = false) {
-    const open = card || !this.folded.has(g.id), id = `${card ? "card" : ""}${g.id}`, a = g.account, rows = () => accountRows(this, a);
+    const open = card || !this.folded.has(g.id), rest = g.rest ?? [], all = card || this.unfolded.has(g.id), id = `${card ? "card" : ""}${g.id}`, a = g.account, rows = () => accountRows(this, a);
     const limits = m.shownLimits(a), next = this.tag(t, a);
     const read = m.oldReading(a, now); // the numbers below are faded then, and this says why
     const about = div().flex_none().text_size(11).text_color(t.muted).child(
@@ -489,7 +515,58 @@ export class Panel extends Desk {
       .children(limits.map((l) => this.limitRow(t, id, l, now)))
       .when(!limits.length, (el) => el.child(
         div().px(8).pb(2).text_size(11.5).text_color(t.muted).child(a ? "Room unknown: no limit read yet" : "Room unknown")))
-      .when(open && g.rows.length > 0, (el) => el.child(v_flex().pt(3).children(g.rows.map((s) => this.row(t, s, now, m.needsYou(s) ? this.why(s, now, true) : null)))));
+      .when(open && g.rows.length + rest.length > 0, (el) => el.child(v_flex().pt(3).children(g.rows.map((s) => this.row(t, s, now, m.needsYou(s) ? this.why(s, now, true) : null)))
+        .when(rest.length > 0 && !card, (el) => el.child(this.rest(t, g, all, now)))
+        .when(all, (el) => el.children(rest.map((s) => this.row(t, s, now))))));
+  }
+
+  // One line for the sessions nobody has used for a while, and for what is too many; a click shows them.
+  rest(t, g, all, now) {
+    const words = m.restWords(g.rest, now);
+    return h_flex().id(`rest-${g.id}`).h(24).flex_none().px(8).gap(8).items_center().rounded(7).text_size(11.5).text_color(t.muted)
+      .role("button").accessibility_label(words).cursor_pointer().hover((h) => h.bg(t.hover))
+      .on_click((_e, cx) => { if (all) this.unfolded.delete(g.id); else this.unfolded.add(g.id); cx.notify(); })
+      .child(h_flex().w(14).flex_none().justify_center().child(icon(all ? "chevron-down" : "chevron-right", 11))).child(words);
+  }
+
+  // Instead of the list: a field, what to narrow it down to with how many there are, and what fits.
+  search(t, sessions, now) {
+    const want = this.finding, { accounts } = this.data;
+    const typed = m.find(sessions, accounts, { like: want.like }); // the words once, for all the counts
+    const only = (more) => m.find(typed, accounts, { kind: want.kind, machine: want.machine, ...more });
+    const chip = (id, label, on, more, off) => {
+      const n = only(more).length;
+      return !n && !on ? null : h_flex().id(`only-${id}`).h(22).px(8).gap(5).flex_none().items_center().rounded(6).border(1).text_size(11.5)
+        .border_color(on ? t.accent : t.input ?? t.border).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
+        .role("button").accessibility_label(`${label}: ${n}`).cursor_pointer().hover((h) => h.bg(t.hover))
+        .on_click((_e, cx) => { Object.assign(want, on ? off : more, { at: 0 }); want.field.focus(); cx.notify(); })
+        .child(label).child(div().text_size(10.5).opacity(0.7).child(String(n)));
+    };
+    const all = only({}), rows = want.rows = all.slice(0, m.FOUND), like = want.like.trim().toLowerCase();
+    // An account nobody works on has no session to be found by.
+    const idle = like && !want.kind ? accounts.filter((a) => a.signedIn && !sessions.some((s) => s.account === a.id) && a.name.toLowerCase().includes(like)) : [];
+    return v_flex().flex_none().gap(8)
+      .child(h_flex().h(32).flex_none().px(9).gap(8).items_center().rounded(8).border(1).border_color(t.accent).bg(t.background)
+        .child(icon("search", 13).text_color(t.muted)).child(Input.new(want.field).flex_1().min_w(0).h_full().text_size(12.8).text_color(t.foreground))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")))
+      .child(h_flex().flex_none().flex_wrap().gap(5).children([
+        ...Object.entries(m.KINDS).map(([key, [label]]) => chip(key, label, want.kind === key, { kind: key }, { kind: null })),
+        ...this.data.machines.map((c) => chip(`on-${c.name ?? ""}`, c.name ?? "This computer", want.machine === c.name, { machine: c.name }, { machine: undefined })),
+      ].filter(Boolean)))
+      .child(v_flex().flex_none().children(rows.map((s, i) => this.row(t, s, now, m.needsYou(s) ? this.why(s, now) : null, false, { on: i === want.at }))))
+      .when(all.length > rows.length, (el) => el.child(div().px(8).text_size(11.5).text_color(t.muted).child(`${all.length - rows.length} more: type to find them.`)))
+      .when(idle.length > 0, (el) => el.child(v_flex().flex_none().child(heading(t, "Accounts not in use")).children(idle.map((a) => this.other(t, a, now, "hit")))))
+      .when(!rows.length && !idle.length, (el) => el.child(div().px(8).text_size(12).text_color(t.muted).child("Nothing found. Ended ones are under Recent conversations.")));
+  }
+
+  // In the field: the arrows choose, Enter goes there (see find), Esc ends it.
+  key(e, cx) {
+    const want = this.finding, step = { up: -1, down: 1 }[e.key];
+    if (!want || (e.key !== "escape" && !step)) return;
+    if (step) want.at = Math.max(0, Math.min((want.rows?.length ?? 1) - 1, want.at + step));
+    else this.endFind();
+    cx.stop_propagation();
+    cx.notify();
   }
 
   // An account nobody works on now: a click shows what to do with it.
@@ -505,12 +582,19 @@ export class Panel extends Desk {
   // A computer Fleet knows: how busy it is, or why nobody can tell.
   machine(t, c, sessions, now) {
     const r = m.load(c, now), name = c.name ?? "This computer", id = `machine-${c.name ?? ""}`;
-    const row = this.onRight(h_flex().id(id), () => machineRows(this, c)).w_full().h(22).px(8).gap(8).items_center().rounded(7).text_size(11.5).hover((h) => h.bg(t.hover))
+    const row = this.onRight(v_flex().id(id), () => machineRows(this, c)).w_full().px(8).py(3).rounded(7).text_size(11.5).hover((h) => h.bg(t.hover))
       .role(c.name ? "button" : "list_item").accessibility_label(`${name}: ${r?.words ?? m.silence(c, now)}`)
       .when(Boolean(c.name), (el) => el.cursor_pointer().on_click(() => this.go(c)))
-      .child(picture(c).text_color(t.muted))
-      .child(div().w(this.narrow ? 72 : 86).flex_none().truncate().text_color(t.foreground).child(name));
-    return this.card(t, `card-machine-${c.name ?? ""}`, this.busyness(t, c, row, now), () => this.about(t, c, sessions, now), 350).w_full();
+      .child(this.busyness(t, c, h_flex().h(18).gap(8).items_center().child(picture(c).text_color(t.muted))
+        .child(div().w(this.narrow ? 72 : 86).flex_none().truncate().text_color(t.foreground).child(name)), now))
+      .child(div().pl(22).truncate().text_size(11).line_height("15px").text_color(t.muted).child(this.there(c, sessions)));
+    return this.card(t, `card-machine-${c.name ?? ""}`, row, () => this.about(t, c, sessions, now), 350).w_full();
+  }
+
+  // Who and what is on a computer, in a line.
+  there(c, sessions) {
+    const accounts = this.data.accounts.filter((a) => a.machines?.includes(c.name)).length, open = sessions.filter((s) => s.machine === c.name).length;
+    return [plural(accounts, "account"), open ? plural(open, "session") : null, c.out.length ? `${c.out.length} not signed in` : null].filter(Boolean).join(" · ");
   }
 
   busyness(t, c, row, now) {
@@ -538,11 +622,13 @@ export class Panel extends Desk {
       .when(Boolean(c.name), (el) => el.child(act("go", "terminal", "Terminal", () => this.go(c))))
       .when(Boolean(c.fleet), (el) => el.child(act("update", "refresh", "Update Fleet", () => this.tab(["machines", "install", c.name]))))
       .child(act("work", "plus", "New work", () => this.start({ machine: c.name })));
-    if (!c.name) return card.child(line(`${plural(there.length, "session")} and ${plural(accounts.length, "account")} here`)).child(foot);
+    const out = c.out.length > 0 ? line(`Not signed in: ${c.out.map((h) => h.label).join(", ")}`) : null;
+    if (!c.name) return card.child(line(`${plural(there.length, "session")} and ${plural(accounts.length, "account")} here`)).children(out ? [out] : []).child(foot);
     return card
       .child(heading(t, there.length ? "Sessions there" : "No sessions there"))
       .children(there.map((s) => this.row(t, s, now, m.needsYou(s) ? this.why(s, now) : null, true)))
       .when(accounts.length > 0, (el) => el.child(heading(t, "Accounts there")).children(accounts.map((a) => this.other(t, a, now, c.name))))
+      .when(Boolean(out), (el) => el.child(out))
       .when(Boolean(c.fleet), (el) => el.child(line(`Fleet ${c.fleet} there is older than here.`)))
       .when(c.tmux === false, (el) => el.child(line("There is no tmux: work there stops when the connection does.")))
       .child(foot);
@@ -645,7 +731,7 @@ export class Panel extends Desk {
   }
 
   more(t) {
-    return iconButton(t, "fleet-more", "Recent conversations, usage, adding accounts and more", icon("more", 15), () => this.menu(allRows(this)));
+    return iconButton(t, "fleet-more", "Recent conversations, usage, adding accounts, reading again and more", icon("more", 15), () => this.menu(allRows(this)));
   }
 
   problem(t) {
@@ -680,21 +766,22 @@ export class Panel extends Desk {
         .child(div().flex_none().font_semibold().child("Fleet"))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(this.narrow ? "" : summary))
         .child(h_flex().flex_none().gap(1)
+          .when(Boolean(busy), (el) => el.child(iconButton(t, "fleet-busy", "Asking Fleet…", spinner(t))))
           .child(iconButton(t, "fleet-new", "New work", icon("plus", 15), () => this.start()))
+          .child(iconButton(t, "fleet-find", this.finding ? "Show everything" : "Find a session", icon(this.finding ? "x" : "search", 14), (_e, cx) => { this.find(); cx.notify(); }))
           .child(this.more(t))
-          .child(busy ? iconButton(t, "fleet-refresh", "Asking Fleet…", spinner(t))
-            : iconButton(t, "fleet-refresh", `${data.sessionsAt ? `Read ${m.duration(now - data.sessionsAt)} ago. ` : ""}Click to read everything again, limits too.`,
-              icon("refresh"), (_e, cx) => this.read(cx, true)))
           .when(Boolean(block), (el) => el.child(iconButton(t, "fleet-fold", "Fold panel", icon("fold", 15), () => this.fold())))))
       .when(Boolean(this.error), (el) => el.child(this.problem(t).mx(8).mt(8)))
+      .on_key_down((e, cx) => this.key(e, cx))
       .child(v_flex().id("fleet-list").flex_1().min_h(0).px(8).pb(12).overflow_y_scrollbar().mode("hover")
         .when(!data.sessions && !this.error, (el) => el.child(div().px(8).pt(4).text_size(12).text_color(t.muted).child("Asking Fleet for your sessions…")))
         .when(data.sessions?.length === 0, (el) => el.child(div().px(8).pt(4).text_size(12).text_color(t.muted).child("No sessions are running.")))
-        .child(v_flex().flex_none().opacity(stale ? 0.65 : 1)
+        .when(Boolean(this.finding), (el) => el.child(this.search(t, sessions, now).pt(4).opacity(stale ? 0.65 : 1)))
+        .when(!this.finding, (el) => el.child(v_flex().flex_none().opacity(stale ? 0.65 : 1)
           .when(v.needs.length > 0, (el) => el.child(this.needs(t, v, now).pt(10)))
           .when(asides.length > 0, (el) => el.child(heading(t, "Fleet suggests")).children(asides.map((x) => this.aside(t, x, sessions))))
           .children(v.inUse.map((g) => this.group(t, g, now)))
-          .when(v.others.length > 0, (el) => el.child(heading(t, "Other accounts").mt(6)).children(v.others.map((a) => this.other(t, a, now))))))
+          .when(v.others.length > 0, (el) => el.child(heading(t, "Other accounts").mt(6)).children(v.others.map((a) => this.other(t, a, now)))))))
       // Below the list, not in it: they stay in sight however long that gets.
       .when(data.machines.length > 0, (el) => el.child(this.bottom(t, "fleet-machines", (list) => list.px(8).pb(8)
         .child(heading(t, "Machines").pt(8)).children(data.machines.map((c) => this.machine(t, c, sessions, now))))));

@@ -13,6 +13,17 @@ export const OLD = 600_000;
 /** A computer that answered longer ago than this may be different by now, as Fleet sees it. */
 export const LATE = 300_000;
 
+/** From this many tokens on a conversation is long: each reply reads all of it again, so a new
+ *  task is better off in a new session. `fleet here` starts to say so at about the same size. */
+export const LONG = 150_000;
+
+/** Idle for longer than this, a session stands folded with the others like it. */
+export const QUIET = 3_600_000;
+
+/** So many sessions of an account show, and so many that were found; a line stands for the rest.
+ *  Not only to keep it short: Herdr stops a drawing after 50 ms, and rows are what takes the time. */
+export const SHOWN = 8, FOUND = 20;
+
 const time = (t) => Date.parse(t ?? "") || null;
 export const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const text = (s) => (typeof s === "string" && s.trim() ? s.trim() : null);
@@ -37,6 +48,7 @@ export function readSessions(list) {
     asOf: time(s.as_of),
     limit: text(s.limit_name),
     resets: time(s.limit_resets_at),
+    tokens: s.context_tokens ?? null, // how large its conversation is, if Fleet knows
     pid: s.machine ? null : (s.pid ?? null),
   }));
 }
@@ -77,6 +89,7 @@ export function readMachines(list) {
     cores: c.cores ?? null,
     fleet: c.outdated ? text(c.fleet) : null, // Fleet's version there, if it is an older one
     tmux: c.tmux ?? null,
+    out: (c.not_signed_in ?? []).map((h) => ({ id: h.id, label: h.label ?? h.id })), // folders nobody is signed in to
   }));
   return all.some((c) => c.name) ? all : [];
 }
@@ -102,7 +115,28 @@ export function silence(machine, now) {
 }
 
 export const needsYou = (s) => !s.asOf && (s.status === "waiting" || (s.status === "limited" && !s.waits));
-export const works = (s) => !s.asOf && ["working", "busy", "shell"].includes(s.status);
+export const works = (s) => !s.asOf && ["working", "busy"].includes(s.status);
+
+/** Its turn is over, but a command it started still runs: often only one that waits for something. */
+export const runs = (s) => !s.asOf && s.status === "shell";
+
+export const isLong = (s) => s.tokens >= LONG;
+const isQuiet = (s, now) => !s.asOf && s.status === "idle" && s.since != null && now - s.since > QUIET;
+
+/** What one can narrow the sessions down to. */
+export const KINDS = { working: ["Working", works], running: ["Command runs", runs], idle: ["Idle", (s) => !s.asOf && s.status === "idle"], long: ["Long", isLong] };
+
+/** The sessions with every typed word in their name, project, folder, account, agent, computer or id;
+ *  kind: one of KINDS; machine: only there, null for this computer. Who needs someone comes first. */
+export function find(sessions, accounts, { like = "", kind = null, machine } = {}) {
+  const words = like.toLowerCase().split(/\s+/).filter(Boolean), names = new Map(accounts.map((a) => [a.id, a.name]));
+  const rank = (s) => (needsYou(s) ? 0 : works(s) ? 1 : runs(s) ? 2 : 3);
+  return sessions.filter((s) => {
+    if ((machine !== undefined && s.machine !== machine) || (kind && !KINDS[kind][1](s))) return false;
+    const all = [s.name, s.project, s.cwd, names.get(s.account) ?? s.accountName, s.agent, s.machine ?? "this computer", s.id].join(" ").toLowerCase();
+    return words.every((w) => all.includes(w));
+  }).sort((a, b) => rank(a) - rank(b) || (b.since ?? 0) - (a.since ?? 0));
+}
 
 /** How much of a limit is used now, or null when nobody knows (never read, or reset since). */
 export function room(limit, now) {
@@ -281,7 +315,15 @@ export function arrange(sessions, accounts, now) {
     g.count += 1;
     if (!needsYou(s)) g.rows.push(s);
   }
-  for (const g of groups.values()) g.rows.sort((a, b) => works(b) - works(a) || recent(a, b));
+  for (const g of groups.values()) {
+    g.rows.sort((a, b) => works(b) - works(a) || runs(b) - runs(a) || recent(a, b));
+    // What a line stands for: those idle for long, and what is too many. For a single one that
+    // would save no room.
+    const awake = g.rows.filter((s) => !isQuiet(s, now)), quiet = g.rows.filter((s) => isQuiet(s, now));
+    const rest = [...awake.slice(SHOWN), ...quiet];
+    g.rest = rest.length > 1 ? rest : [];
+    if (g.rest.length) g.rows = awake.slice(0, SHOWN);
+  }
 
   // The account that runs out first comes first; one whose room is unknown comes last.
   const used = (a) => tightest(a, now)?.room.used ?? -1;
@@ -292,6 +334,13 @@ export function arrange(sessions, accounts, now) {
   const others = accounts.filter((a) => a.signedIn && !groups.has(a.id))
     .sort((a, b) => free(b) - free(a) || a.name.localeCompare(b.name));
   return { needs, inUse, others, working: sessions.filter(works).length, count: sessions.length };
+}
+
+/** The line that stands for the rest of an account's sessions. */
+export function restWords(rest, now) {
+  const busy = rest.filter(works).length;
+  if (rest.every((s) => isQuiet(s, now))) return `${rest.length} idle for over an hour`;
+  return `${rest.length} more${busy ? `, ${busy} working` : ""}`;
 }
 
 /** From the start of one reading to the next, by how long Fleet took to answer: 15 seconds, or
@@ -374,6 +423,8 @@ export function withLive(s, agent) {
   const status = { working: "working", blocked: "waiting", done: "idle", idle: "idle" }[agent?.status];
   if (!status || status === s.status || (status === "working" && works(s))) return s;
   if (s.status === "limited" && status !== "working") return s;
+  // While a command still runs, Herdr goes on saying "working" from before the turn ended, or "done".
+  if (s.status === "shell" && (status === "idle" || (status === "working" && !(agent.since > s.since)))) return s;
   return { ...s, status, since: agent.since ?? null };
 }
 

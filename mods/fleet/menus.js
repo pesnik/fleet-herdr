@@ -56,6 +56,8 @@ export function machineRows(p, c) {
     c.name && { label: "Open a terminal there", icon: "terminal", act: () => p.go(c) },
     { label: `New work ${c.name ? "there" : "here"}…`, icon: "plus", act: () => p.start({ machine: c.name }) },
     { label: "Add an account…", icon: "user", act: () => p.addAccount(c.name) },
+    c.out.length > 0 && { label: "Not signed in", icon: "folder", hint: String(c.out.length), more: () => [
+      { head: "Sign in again in" }, ...c.out.map((h) => ({ label: h.label, icon: "folder", act: () => p.tab(["homes", "login", h.id, ...there(c.name)]) }))] },
     c.name && [
       { label: "Ask it again now", icon: "refresh", line: true, act: change("check") },
       (c.fleet || c.state === "no_fleet") && { label: c.fleet ? "Update Fleet there" : "Install Fleet there", icon: "plus", hint: c.fleet, act: () => p.tab(["machines", "install", c.name]) },
@@ -65,9 +67,10 @@ export function machineRows(p, c) {
 }
 
 export function allRows(p) {
-  const { found, paused } = p.data, open = p.stands() === "open";
+  const { found, paused, sessionsAt } = p.data, open = p.stands() === "open";
   return rows(
     { label: "New work…", icon: "plus", act: () => p.start() },
+    { label: "Find a session…", icon: "search", act: () => p.find() },
     { label: "Recent conversations…", icon: "clock", act: () => p.recent() },
     { label: "Token usage…", icon: "chart", act: () => p.usage() },
     { label: "Ask Fleet…", icon: "ask", act: () => p.talk() },
@@ -81,7 +84,8 @@ export function allRows(p) {
         homes.length > 1 && { ...follow("Follow them all", ["--all"]), line: true });
     } },
     { label: "Set up Fleet for your agents…", icon: "settings", act: () => p.tab(["setup"]) },
-    { label: open ? "Fold to a strip" : "Open the panel", icon: "fold", line: true, act: () => p.fold() },
+    { label: "Read it all again", icon: "refresh", line: true, hint: sessionsAt ? `${m.short(Date.now() - sessionsAt)} old` : null, act: (cx) => p.read(cx, true) },
+    { label: open ? "Fold to a strip" : "Open the panel", icon: "fold", act: () => p.fold() },
     { label: "Hide the panel", icon: "panel-right", act: () => p.hide() },
   );
 }

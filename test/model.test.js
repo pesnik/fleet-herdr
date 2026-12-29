@@ -147,6 +147,51 @@ test("names fall back to the folder, and rows survive missing fields", () => {
   assert.equal(m.arrange([a, b], m.readAccounts({}, NOW), NOW).count, 2);
 });
 
+test("a turn that is over doesn't count as work while a command of it still runs", () => {
+  const v = read([session("waits for a command", { status: "shell" }), session("busy", { status: "working" }), session("idle")], []);
+  assert.equal(v.working, 1);
+  assert.deepEqual(v.inUse[0].rows.map((s) => s.name), ["busy", "waits for a command", "idle"]);
+  // Herdr's "working" is from before the turn ended, unless it is newer than what Fleet says.
+  const [s] = m.readSessions([session("s", { status: "shell", status_updated_at: ago(10) })]);
+  assert.equal(m.withLive(s, { status: "working", since: NOW - 60 * 60000 }).status, "shell");
+  assert.equal(m.withLive(s, { status: "working", since: null }).status, "shell");
+  assert.equal(m.withLive(s, { status: "done", since: NOW }).status, "shell");
+  assert.equal(m.withLive(s, { status: "working", since: NOW }).status, "working");
+  assert.equal(m.withLive(s, { status: "blocked", since: NOW }).status, "waiting");
+});
+
+test("sessions idle for over an hour stand together, but a single one stays where it is", () => {
+  const words = (g) => m.restWords(g.rest, NOW);
+  const old = (id) => session(id, { status_updated_at: ago(61) });
+  const [g] = read([old("1"), old("2"), session("new"), session("busy", { status: "working", status_updated_at: ago(300) }),
+    session("asks", { status: "waiting", status_updated_at: ago(300) })], []).inUse;
+  assert.deepEqual([g.rows.map((s) => s.name), g.rest.map((s) => s.name), g.count], [["busy", "new"], ["1", "2"], 5]);
+  assert.equal(words(g), "2 idle for over an hour");
+  const [one] = read([old("1"), session("new")], []).inUse;
+  assert.deepEqual([one.rows.length, one.rest.length], [2, 0]);
+
+  const busy = (n) => Array.from({ length: n }, (_, i) => session(`w${i}`, { status: "working" }));
+  const [many] = read([...busy(10), session("new"), old("1")], []).inUse;
+  assert.deepEqual([many.rows.length, many.rest.length, words(many)], [m.SHOWN, 4, "4 more, 2 working"]);
+  const [nine] = read(busy(m.SHOWN + 1), []).inUse;
+  assert.deepEqual([nine.rows.length, nine.rest.length], [9, 0]);
+});
+
+test("a session is found by any of its words, a kind and a computer", () => {
+  const list = m.readSessions([session("Fix the cart", { status: "working" }), session("Load test", { machine: "build", account: "a2", context_tokens: 150_000 }),
+    session("Ask me", { status: "waiting", context_tokens: 149_999 }), session("Watch", { status: "shell", project: null, cwd: "/w/api" })]);
+  const accounts = m.readAccounts({ accounts: [account("a1", "home", []), account("a2", "acme", [])] }, NOW);
+  const found = (want) => m.find(list, accounts, want).map((s) => s.name);
+  assert.deepEqual(found({}), ["Ask me", "Fix the cart", "Watch", "Load test"]);
+  assert.deepEqual(found({ like: " CART  shop " }), ["Fix the cart"]);
+  assert.deepEqual(found({ like: "acme" }), ["Load test"], "by its account's name");
+  assert.deepEqual(found({ like: "api" }), ["Watch"], "by its folder");
+  assert.deepEqual(found({ machine: "build" }), ["Load test"]);
+  assert.deepEqual(found({ machine: null, kind: "idle" }), []);
+  assert.deepEqual(["working", "running", "idle", "long"].map((kind) => found({ kind })), [["Fix the cart"], ["Watch"], ["Load test"], ["Load test"]]);
+  assert.deepEqual(found({ like: "nothing" }), []);
+});
+
 test("durations", () => {
   assert.deepEqual([40e3, 5 * 60e3, 182 * 60e3, 52 * 3600e3, -5].map(m.duration), ["40s", "5m", "3h 2m", "2d 4h", "0s"]);
   assert.deepEqual([10e3, 5 * 60e3, 182 * 60e3, 52 * 3600e3].map(m.short), ["<1m", "5m", "3h", "2d"]);

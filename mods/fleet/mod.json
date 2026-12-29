@@ -4,6 +4,7 @@
   "title": "Fleet",
   "palette": [
     { "title": "New work…", "command": "fleet.new", "group": "Fleet", "words": "start agent task account computer" },
+    { "title": "Find a session…", "command": "fleet.find", "group": "Fleet", "words": "search filter working idle long machine" },
     { "title": "Recent conversations…", "command": "fleet.recent", "group": "Fleet", "words": "history resume continue open again session" },
     { "title": "Token usage…", "command": "fleet.usage", "group": "Fleet", "words": "requests days models accounts" },
     { "title": "Ask Fleet…", "command": "fleet.ask", "group": "Fleet", "words": "question which account" },
