@@ -22,18 +22,21 @@ export class Recent extends Sheet {
     this.without = [];
     cx.spawn(async (cx) => {
       try {
-        // The newest here at once, then the older ones, then the other computers': each takes longer.
+        // The newest here at once, then the older ones and the other computers', which take longer.
         // Put together, so that a busy computer doesn't push out the older ones of this one.
         const { machines, version } = this.panel.data, far = machines.length > 0 && m.atLeast(version, m.ASKS_ANYWHERE);
         let all = [];
-        for (const [since, limit, ...more] of [["7d", 30], ["90d", 300], ...(far ? [["90d", 300, "--anywhere"]] : [])]) {
+        const add = async (since, limit, ...more) => {
           const said = await this.panel.call(["sessions", "--recent", "--json", "--since", since, "--limit", String(limit), ...more]);
           all = m.together(all, m.readRecent(this.panel.answer(said)));
           if (more.length) this.without = m.without(said.stderr);
-          // What was there from the last time stays until everything is known.
-          if (all.length >= this.list.length || more.length || (!far && limit > 30)) this.list = this.panel.recently = all;
+          // What was there from the last time stays until as much is known again.
+          if (all.length >= this.list.length) this.list = this.panel.recently = all;
           cx.notify();
-        }
+        };
+        await add("7d", 30);
+        await Promise.all([add("90d", 300), far && add("90d", 300, "--anywhere")]);
+        this.list = this.panel.recently = all;
       } catch (e) { this.error = m.problem(e); }
       this.looking = false;
       cx.notify();
