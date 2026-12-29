@@ -87,6 +87,7 @@ export function readMachines(list) {
     seen: time(c.last_seen),
     load: c.load ?? null,
     cores: c.cores ?? null,
+    rooms: { memory: c.memory ?? null, disk: c.disk ?? null }, // from Fleet 0.12.0 there
     fleet: c.outdated ? text(c.fleet) : null, // Fleet's version there, if it is an older one
     tmux: c.tmux ?? null,
     out: (c.not_signed_in ?? []).map((h) => ({ id: h.id, label: h.label ?? h.id })), // folders nobody is signed in to
@@ -105,6 +106,28 @@ export function load(machine, now) {
     level: share < 1 ? "ok" : "low", // never "full": it still works, only slower
     old: now - (machine.seen ?? 0) > LATE,
   };
+}
+
+/** From this much on, memory or a disk is short enough to say so without being asked. */
+const SHORT = 90;
+
+/** How much memory and disk a computer has left, each as a part to draw, with its words. What it
+ *  didn't say isn't there, nor what it said before it stopped answering. */
+export function rooms(machine, now) {
+  if (!["ok", "late"].includes(machine.state)) return [];
+  // Memory is counted in 1024s and a disk in 1000s, as systems show them.
+  return [["memory", 1024], ["disk", 1000]].flatMap(([what, step]) => {
+    const { total, free } = machine.rooms[what] ?? {};
+    if (!(total > 0) || !(free >= 0 && free <= total)) return [];
+    const used = 100 * (total - free) / total;
+    return [{ what, used, percent: Math.round(used), level: used < SHORT ? "ok" : "low", old: now - (machine.seen ?? 0) > LATE,
+      words: `${size(free, step)} of ${size(total, step)} free` }];
+  });
+}
+
+function size(bytes, step) {
+  const gb = bytes / step ** 3;
+  return gb >= step ? `${(gb / step).toFixed(1)} TB` : `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`;
 }
 
 /** What to say about a computer with no load to show. */
@@ -232,15 +255,26 @@ export function atLeast(version, wanted) {
   return true;
 }
 
+/** From this Fleet on, `sessions --recent --anywhere` asks the other computers too. */
+export const ASKS_ANYWHERE = "0.12.0";
+
+/** The computers that Fleet's list came without, from what it said beside it. */
+export const without = (said) => [...said.matchAll(/^fleet: without ([^\s:]+): /gm)].map((found) => found[1]);
+
+/** Two lists of recent conversations as one, the newest first; b knows better. */
+export const together = (a, b) => [...new Map([...a, ...b].map((c) => [c.key, c])).values()].sort((x, y) => (y.at ?? 0) - (x.at ?? 0));
+
 /** Recent conversations, running or ended. */
 export function readRecent(list) {
-  return (list ?? []).map((c) => ({ id: c.session_id, key: `/${c.session_id}`, title: text(c.title) ?? "untitled", agent: c.agent ?? null,
+  return (list ?? []).map((c) => ({ id: c.session_id, key: `${c.machine ?? ""}/${c.session_id}`, title: text(c.title) ?? "untitled", agent: c.agent ?? null,
     project: folder(c.project), cwd: text(c.project), account: c.account ?? null, accountName: text(c.account_name), alive: Boolean(c.alive), ended: !c.alive,
-    at: time(c.last_ts), machine: null }));
+    at: time(c.last_ts), machine: c.machine ?? null }));
 }
 
-/** Opens an ended conversation again where it was. Before that needed no account, it was named. */
-export const again = (c, version) => ["continue", c.id, ...(atLeast(version, SHOWS_PANES) || !c.account ? [] : ["--as", c.account])];
+/** Opens an ended conversation again where it was. On another computer Fleet wants its account named,
+ *  and here too before SHOWS_PANES. */
+export const again = (c, version) => ["continue", c.id, ...((!c.machine && atLeast(version, SHOWS_PANES)) || !c.account ? [] : ["--as", c.account]),
+  ...(c.machine ? ["--on", c.machine] : [])];
 
 /** Projects Fleet has seen work in, the last used one first. */
 export function readProjects(list) {

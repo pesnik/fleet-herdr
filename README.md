@@ -82,8 +82,8 @@ Is Fleet somewhere unusual? Name it in the panel's block in the layout file:
   the one Fleet would use.
 - **Machines**: this computer and the others Fleet knows (`fleet machines`), always in sight at
   the bottom, with how busy each is or why it doesn't answer, how many accounts are signed in and
-  sessions run there, and how many folders nobody is signed in to. Point at one for the sessions and
-  accounts there; a click opens a terminal on it, and shows it again the next time.
+  sessions run there, and how many folders nobody is signed in to. When memory or the disk is 90%
+  full, that stands first, in orange. Point at one for its memory and disk, the sessions and accounts there; a click opens a terminal on it, and shows it again the next time.
 
 Numbers that may be out of date are faded and say how old they are.
 
@@ -105,7 +105,8 @@ to one, Esc shows everything again.
 | an account | start work with it, open its agent, rename it, say whether Fleet may suggest it and who runs its organization, sign in again |
 | a machine | open a terminal, start work, add an account or sign in again there, ask it again, update Fleet, pause or remove it |
 
-**The dots at the top**: recent conversations, running or ended, to find one and go on with it;
+**The dots at the top**: recent conversations on all your machines, running or ended, to find one
+and go on with it where it is;
 token usage by day, account and model; a question to Fleet in your own words (if you gave it a
 model: `fleet brain`); adding an account or a computer; folders Fleet found and doesn't read yet;
 reading it all again.
@@ -124,8 +125,8 @@ The button at the top right folds the panel to a strip, and so does dragging its
 - **a ring for each account in use**, filled with what is used of its tightest limit. At the
   limit it says when it resets. A small spinner means a session is working there;
 - how many **other** accounts there are;
-- your **other machines**, with a dot: green, orange when overloaded, grey when there is no
-  fresh answer.
+- your **other machines**, with a dot: green, orange when overloaded or short of memory or
+  disk, grey when there is no fresh answer.
 
 Point at one and a card shows what the open panel has on it, sessions to click included. A
 click on the strip opens the panel again, as wide as it was.
@@ -158,7 +159,8 @@ space there, whose terminals keep running when the connection ends. On any other
 - `fleet machines check --due` and `machines --all` every minute, also only while the window can
   be seen. Fleet then asks your other computers over your own ssh, each once a minute at most,
   also when its menu bar app asks too.
-- When you open them: `fleet where` and `projects` (new work), `sessions --recent`, `usage`,
+- When you open them: `fleet where` and `projects` (new work), `sessions --recent`
+  (with `--anywhere` it asks your other computers at that moment), `usage`,
   `machines found` (names in your ssh config), `homes`, and `ask` with the question you type.
 - When you choose it, in a tab: `fleet run`, `continue`, `move`, `show`, `homes login`,
   `account add`, `machines add`, `install` or `shell`, `setup`, `brain add`. At once, without a tab:

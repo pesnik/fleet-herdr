@@ -87,7 +87,10 @@ export class Panel extends Desk {
   }
 
   async ask(args, more) {
-    const r = await this.call(args, more);
+    return this.answer(await this.call(args, more));
+  }
+
+  answer(r) {
     if (r.code !== 0) throw new Error(m.problem(r.stderr));
     try { return JSON.parse(r.stdout); } catch { throw new Error("Its answer couldn't be read"); }
   }
@@ -587,7 +590,9 @@ export class Panel extends Desk {
       .when(Boolean(c.name), (el) => el.cursor_pointer().on_click(() => this.go(c)))
       .child(this.busyness(t, c, h_flex().h(18).gap(8).items_center().child(picture(c).text_color(t.muted))
         .child(div().w(this.narrow ? 72 : 86).flex_none().truncate().text_color(t.foreground).child(name)), now))
-      .child(div().pl(22).truncate().text_size(11).line_height("15px").text_color(t.muted).child(this.there(c, sessions)));
+      .child(h_flex().pl(22).gap(4).text_size(11).line_height("15px").text_color(t.muted)
+        .children(m.rooms(c, now).filter((x) => x.level === "low" && !x.old).map((x) => div().flex_none().text_color(t.ansi3).child(`${x.what} ${x.percent}% ·`)))
+        .child(div().min_w(0).truncate().child(this.there(c, sessions))));
     return this.card(t, `card-machine-${c.name ?? ""}`, row, () => this.about(t, c, sessions, now), 350).w_full();
   }
 
@@ -615,6 +620,9 @@ export class Panel extends Desk {
           .child(r ? `answered ${m.duration(now - c.seen)} ago` : m.silence(c, now)))))
       .when(Boolean(r), (el) => el.child(this.busyness(t, c, h_flex().h(18).flex_none().px(8).gap(8).items_center().text_size(11.5)
         .child(div().flex_none().text_color(t.muted).child(`Load ${c.load.toFixed(1)} on ${plural(c.cores, "core")}`)), now)))
+      .children(m.rooms(c, now).map((x) => h_flex().h(18).flex_none().px(8).gap(8).items_center().text_size(11.5)
+        .child(div().flex_none().text_color(t.muted).child(`${m.cap(x.what)}: ${x.words}`)).child(bar(t, x))
+        .child(div().w(64).flex_none().text_right().text_color(x.old ? t.muted : t.foreground).child(`${x.percent}%`))))
       .when(Boolean(c.problem), (el) => el.child(line(m.cap(c.problem))));
     const act = (id, name, label, action) => h_flex().id(id).flex_1().h(28).gap(6).items_center().justify_center().rounded(7).border(1).border_color(t.border)
       .text_size(12).cursor_pointer().hover((h) => h.bg(t.hover)).role("button").on_click(action).child(icon(name).text_color(t.muted)).child(label);
@@ -687,8 +695,8 @@ export class Panel extends Desk {
         () => this.group(t, { ...g, rows: [...mine, ...g.rows] }, now, true), () => accountRows(this, g.account));
     };
     const machine = (c) => {
-      const r = m.load(c, now), dot = !r || r.old ? t.dim : level(t, r);
-      return item(`machine-${c.name}`, `${c.name}: ${r?.words ?? m.silence(c, now)}`,
+      const r = m.load(c, now), short = m.rooms(c, now).find((x) => x.level === "low"), dot = !r || r.old ? t.dim : level(t, short ?? r);
+      return item(`machine-${c.name}`, `${c.name}: ${r?.words ?? m.silence(c, now)}${short ? `, ${short.what} ${short.percent}% used` : ""}`,
         div().relative().flex_none().child(picture(c).size(18).text_color(t.muted))
           .child(div().absolute().right(-3).bottom(-2).size(8).rounded_full().bg(dot).border(1.5).border_color(t.chrome)),
         m.brief(c.name, others.map((x) => x.name)), () => this.about(t, c, sessions, now), () => machineRows(this, c));

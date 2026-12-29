@@ -75,7 +75,8 @@ All colors are the theme's, so the panel looks like the rest of the window.
 - **Machines,** below a thin line at the bottom, so always in sight: this computer and the others
   Fleet knows. Two lines each: an icon, the name, a bar of its load per core, and a word for that;
   below, in 11 px `muted`, `4 accounts · 22 sessions · 1 not signed in`. The words are
-  `idle` (under 25%), `has room` (under 60%), `busy`, or `overloaded` with an orange bar. Without
+  `idle` (under 25%), `has room` (under 60%), `busy`, or `overloaded` with an orange bar. From 90%
+  on, `memory 93% ·` or `disk 96% ·` stands before the accounts, in orange (`ansi3`). Without
   an answer it says why: `no answer for 2h`, `you need to log in`, `Fleet isn't there`. The part
   takes 40% of the window's height at most, then it scrolls. It isn't there if Fleet knows only
   this computer.
@@ -84,14 +85,16 @@ All colors are the theme's, so the panel looks like the rest of the window.
 36 px disc with how many need you; for each account in use a 36 px ring whose 3 px line fills
 clockwise with what is used of its fullest limit, the number inside (at the limit, the time until
 it resets) and a small spinner at its corner while a session works; a grey disc like `+2` for the
-other accounts; at the bottom the other machines, each with a dot (green, orange when overloaded,
+other accounts; at the bottom the other machines, each with a dot (green, orange when overloaded
+or short of memory or disk,
 grey without a fresh answer), and the three dots. A 10 px name stands below each.
 
 **Put away,** all that stays is a margin like Herdr's own, 12 px, with a 4 by 36 px handle in the
 middle. While someone needs you the handle is red, and 56 px high.
 
 **Cards,** 340 px wide, stand left of what you point at: on the strip and on the handle, what the
-open panel says about it; on a machine, its load, the sessions and accounts there, and the buttons
+open panel says about it; on a machine, its load, memory and disk (`Disk: 43 GB of 995 GB free`,
+a bar, `96%`), the sessions and accounts there, and the buttons
 `Terminal`, `New work` and, if its Fleet is older than here, `Update Fleet`.
 
 **Dialogs** look like Herdr's own (`popover`, 18 px around, a 15 px title):
@@ -99,8 +102,9 @@ open panel says about it; on a machine, its load, the sessions and accounts ther
 - **New work,** 540 px: what to do, the project, the five best places to do it (account, agent and
   computer; the others on a click) with Fleet's choice first and marked, the reasons, and the
   folder. `Start in background` or `Open in a tab`.
-- **Recent conversations,** 640 px: a field to find one by title, project, account or id, and rows
-  of 44 px, running ones with a green dot.
+- **Recent conversations,** 640 px: a field to find one by title, project, account, machine or id,
+  and rows of 44 px, running ones with a green dot, those elsewhere with `on build`. This computer's
+  come first, the others are added when they answer; a line at the end names who didn't.
 - **Token usage,** 560 px: a day, a week, a month or three; three totals, a bar for each day, then
   bars by account and by model.
 - **Ask Fleet,** 520 px: a question in your own words, and the answer.
