@@ -73,11 +73,16 @@ Is Fleet somewhere unusual? Name it in the panel's block in the layout file:
   (green, orange from 80%, red at the limit), with the number and the time until it resets
   beside it.
 - **Their sessions**, on this computer and on the others Fleet knows. A click goes to one that
-  runs in this Herdr window, and shows the screen of any other in a tab, if Fleet can.
+  runs in this Herdr window, and shows the screen of any other in a tab, if Fleet can. A spinner
+  is an agent at work; a prompt sign one whose turn is over while a command of it still runs. An
+  orange number is a long conversation (150k tokens or more): start something new in a new
+  session. The first eight of an account show, and a line stands for the rest and for those idle
+  for over an hour; a click on it shows them.
 - **Other accounts**: signed in and not in use, the one with the most room first. "next" is on
   the one Fleet would use.
 - **Machines**: this computer and the others Fleet knows (`fleet machines`), always in sight at
-  the bottom, with how busy each is or why it doesn't answer. Point at one for the sessions and
+  the bottom, with how busy each is or why it doesn't answer, how many accounts are signed in and
+  sessions run there, and how many folders nobody is signed in to. Point at one for the sessions and
   accounts there; a click opens a terminal on it, and shows it again the next time.
 
 Numbers that may be out of date are faded and say how old they are.
@@ -88,17 +93,22 @@ Numbers that may be out of date are faded and say how old they are.
 account, best first and with its reasons. You choose, and it opens in a tab or starts in the
 background.
 
+**The magnifier** finds a session by its name, project, folder, account or computer, and narrows the
+list down to those that work, are idle, are long, or run on one computer. The arrows and Enter go
+to one, Esc shows everything again.
+
 **A right click**, or the dots that show when you point at a row:
 
 | On | You can |
 |---|---|
 | a session | go to it, continue as another account (with a short brief, or the whole conversation) or on another computer, copy its id |
 | an account | start work with it, open its agent, rename it, say whether Fleet may suggest it and who runs its organization, sign in again |
-| a machine | open a terminal, start work or add an account there, ask it again, update Fleet, pause or remove it |
+| a machine | open a terminal, start work, add an account or sign in again there, ask it again, update Fleet, pause or remove it |
 
 **The dots at the top**: recent conversations, running or ended, to find one and go on with it;
 token usage by day, account and model; a question to Fleet in your own words (if you gave it a
-model: `fleet brain`); adding an account or a computer; folders Fleet found and doesn't read yet.
+model: `fleet brain`); adding an account or a computer; folders Fleet found and doesn't read yet;
+reading it all again.
 
 Whatever Fleet has questions about opens in a tab with the same command you would type, and Fleet
 asks there: before it sends a conversation to an account others can look into, before it
@@ -126,8 +136,8 @@ you. Point at it to see who, click it and the panel is back as it was.
 
 From the keyboard, "Hide or show Fleet", "Fold or expand Fleet" and the rest are in the command
 palette (`cmd-shift-p`). A key of your own goes under `global` in
-`~/.config/herdr-app/keys.json`: `"cmd-alt-b": "fleet.hide"` (or `fleet.fold`, `fleet.new`,
-`fleet.recent`, `fleet.usage`, `fleet.ask`). Once that file is edited, Herdr no longer adds its
+`~/.config/herdr-app/keys.json`: `"cmd-alt-b": "fleet.hide"`, `"cmd-alt-f": "fleet.find"`,
+`"cmd-alt-n": "fleet.new"` (or `fleet.fold`, `fleet.recent`, `fleet.usage`, `fleet.ask`). Once that file is edited, Herdr no longer adds its
 own new shortcuts to it.
 
 ## Two lists of machines
@@ -143,7 +153,7 @@ space there, whose terminals keep running when the connection ends. On any other
 
 - `fleet sessions --json` every 15 seconds (less often if Fleet takes long to answer);
   `fleet status`, `stuck`, `pick` and `--version` every other minute, only while the window can be
-  seen. The button at the top also asks each agent for its limits again (`fleet status
+  seen. "Read it all again", under the dots, also asks each agent for its limits again (`fleet status
   --refresh`: the agent's own usage command, no model call).
 - `fleet machines check --due` and `machines --all` every minute, also only while the window can
   be seen. Fleet then asks your other computers over your own ssh, each once a minute at most,

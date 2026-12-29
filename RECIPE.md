@@ -31,7 +31,7 @@ panel from an empty folder. `mods/fleet/` beside it is one build of it.
    name stands for `fleet` in every command and layout below.
 2. Copy `mods/fleet/` there, under its name. Nothing else from here is needed. If the name is
    `fleet-accounts`, write it in two places of the copy: `HERE` at the top of `model.js`, from
-   which all the code takes it, and the six `fleet.` commands in `mod.json`.
+   which all the code takes it, and the seven `fleet.` commands in `mod.json`.
 3. If one of Herdr's own layouts is shown, duplicate it, since those take no other panels:
    `herdr-app do layout.clone '{"name":"main","as":"fleet"}'`. If there is a layout by that name,
    Herdr refuses, so take another. Say that the copy is the person's from then on, so Herdr's
@@ -49,7 +49,8 @@ All colors are the theme's, so the panel looks like the rest of the window.
 
 - **Header,** 46 px, level with the tabs: Fleet's mark, `Fleet` in semibold, what goes on in 12 px
   `muted` (`3 of 6 working`, or `6 sessions` if none works), then four 26 px icon buttons: `+` for
-  new work, three dots for everything else, a round arrow to read again, and the fold button.
+  new work, a magnifier to find a session, three dots for everything else, and the fold button. A
+  spinner stands before them while Fleet is asked for something the person wanted.
 - **Needs you,** an 11.5 px heading in `blocked` red. Sessions that wait for an answer, then those
   stopped at a limit, the latest first in each. A red 8 px dot, the title, right of it the project
   (`shop`, `infra on build-server`: 11.5 px, 120 px at most) and for how long (`2m`, 11 px). Below
@@ -64,11 +65,16 @@ All colors are the theme's, so the panel looks like the rest of the window.
   resets (`1h 51m`). The bar is green (`ansi2`), from 80% orange (`ansi3`), and at the limit red
   (`blocked`), with `at limit` for the number. A model's own limit gets its line once that model
   was used. Then its sessions: a spinner and the title if it works, else a hollow 7 px ring and
-  the title in `muted`.
+  the title in `muted`. One whose turn is over while a command of it still runs has a small prompt
+  sign (`terminal`) instead of the ring. From 150k tokens on, the size of a conversation stands
+  before its age, orange, 11 px: `253k`. Eight sessions show at most; one line of 24 px with a
+  small arrow stands for the others and for those idle for over an hour (`22 more, 14 working`,
+  `4 idle for over an hour`), and a click on it shows them. It never stands for a single one.
 - **Other accounts:** signed in, with no session now, the one with the most room first. 22 px
   each: the name, the bar of its fullest limit, `9% used`.
 - **Machines,** below a thin line at the bottom, so always in sight: this computer and the others
-  Fleet knows. 22 px each: an icon, the name, a bar of its load per core, and a word for that:
+  Fleet knows. Two lines each: an icon, the name, a bar of its load per core, and a word for that;
+  below, in 11 px `muted`, `4 accounts · 22 sessions · 1 not signed in`. The words are
   `idle` (under 25%), `has room` (under 60%), `busy`, or `overloaded` with an orange bar. Without
   an answer it says why: `no answer for 2h`, `you need to log in`, `Fleet isn't there`. The part
   takes 40% of the window's height at most, then it scrolls. It isn't there if Fleet knows only
@@ -102,7 +108,9 @@ open panel says about it; on a machine, its load, the sessions and accounts ther
 
 ## How it behaves
 
-- **Working,** also while it runs a command: the spinner, and it counts in the header. **Waiting
+- **Working:** the spinner, and it counts in the header. **A command runs** (Fleet's `shell`): its
+  turn is over, so it doesn't count. Herdr goes on calling that `working`; its word counts only if
+  it is newer than Fleet's. **Waiting
   for you** (`blocked`): under Needs you. **Stopped at a limit:** under Needs you, until the
   person chooses to wait; then it is back with its account. **Idle** and **done:** the ring. Of an
   agent in this window Herdr's word counts, because it comes at once; only a limit stands until
@@ -115,8 +123,15 @@ open panel says about it; on a machine, its load, the sessions and accounts ther
   with arrow keys, Enter, Esc and typing the first letters. For a session: go to it, continue as
   another account (new with a short brief, or the whole conversation) or on another computer, copy
   its id. For an account: new work, open its agent, rename it, whether Fleet may suggest it, who
-  runs its organization, sign in again. For a machine: a terminal, new work, add an account, ask
-  it again, install or update Fleet there, pause or remove it.
+  runs its organization, sign in again. For a machine: a terminal, new work, add an account, the
+  folders there nobody is signed in to, ask it again, install or update Fleet there, pause or remove it.
+- **The magnifier,** or `fleet.find`, puts a text field with the keyboard on it over the list, below
+  it small buttons with a count: `Working`, `Command runs`, `Idle`, `Long`, and each computer. One
+  of the first four and one computer can be on together; a second click takes it off, and one with
+  nothing behind it isn't there. In place of the accounts stand the sessions with every typed word
+  in their name, project, folder, account, agent, computer or id: who needs you first, then who
+  works, 20 at most. Below each, its account. Typing also finds accounts nobody works on. The
+  arrows choose, Enter goes there, Esc or the button shows everything again.
 - **A click on an account in use** folds its sessions into a count; on another account it opens
   its menu.
 - **A click on a machine** opens a terminal there: in Herdr's space on it if Herdr knows it too,
@@ -126,7 +141,7 @@ open panel says about it; on a machine, its load, the sessions and accounts ther
   350.
 - **Putting away:** `Hide the panel` under the dots, `fleet.hide`, or dragging it shut. A click on
   the margin brings it back, as strip or panel, whichever it was.
-- **The palette** has New work, Recent conversations, Token usage, Ask Fleet, Hide or show Fleet,
+- **The palette** has New work, Find a session, Recent conversations, Token usage, Ask Fleet, Hide or show Fleet,
   and Fold or expand Fleet. The mod sets no keys; `fleet.hide` and the others can get one in
   `keys.json`.
 - **The person decides.** The panel never moves work to another account by itself, at a limit or
@@ -136,7 +151,7 @@ open panel says about it; on a machine, its load, the sessions and accounts ther
   a pause, whether an account may be suggested.
 - **Reading:** sessions every 15 seconds, less often if Fleet is slow (20 times what it took, two
   minutes at most); accounts and suggestions every two minutes; machines every minute. Only while
-  the window can be seen. The round arrow reads all of it and has each agent asked for its limits
+  the window can be seen. `Read it all again`, under the dots, does that and has each agent asked for its limits
   again, without a call to a model. After a start the last answer shows until there is a new one.
 - **Old numbers look old.** A limit read over ten minutes ago has a pale bar, and its account says
   `read 25m ago`. If Fleet hasn't answered for three minutes, all of it is pale and the header
@@ -148,7 +163,7 @@ open panel says about it; on a machine, its load, the sessions and accounts ther
 
 One mod, `mods/fleet/`. No layout and no `keys.json`.
 
-- `mod.json`: `"place": "right"`, `"size": 320`, and the six palette entries, each a command of
+- `mod.json`: `"place": "right"`, `"size": 320`, and the seven palette entries, each a command of
   the mod.
 - `main.js`: the view. With no `part` in its props it is the panel. The menus and dialogs are
   copies of the same mod in an overlay, and `part` says which.
@@ -167,7 +182,7 @@ From `herdr`: `agents`, `checking`, `closeOverlay`, `exec`, `focused`, `home`, `
 `machines`, `nextCommand`, `notify`, `openOverlay`, `panes`, `pickFolder`, `props`, `run`,
 `settings`, `shared`, `spaces`, `terminals`, `theme`, `window`. Commands: `tab.new`, `space.new`,
 `space.select`, `pane.focus`, `layout.resize`, `layout.hide`, `layout.show`, and its own
-`fleet.new`, `.recent`, `.usage`, `.ask`, `.fold`, `.hide` and `.do`.
+`fleet.new`, `.find`, `.recent`, `.usage`, `.ask`, `.fold`, `.hide` and `.do`.
 
 Programs: by itself it runs `fleet sessions`, `status`, `stuck`, `pick`, `machines` (each with
 `--json`) and `--version`, and `ps -axo pid=,ppid=`. The rest runs when it is chosen; the README
@@ -180,7 +195,7 @@ before it was put away, and whether it hid the layout's margin.
 Art: eleven icons of its own beside the code, Fleet's mark and ten line icons (24 px box, round
 ends, tinted), and from Herdr's `workspace-chrome`: `check`, `chevron-down`, `chevron-left`,
 `chevron-right`, `circle-check`, `clock`, `folder`, `folder-plus`, `layers`, `monitor`,
-`panel-right`, `plus`, `server`, `settings`, `spinner`, `square-pen`, `terminal`, `x`.
+`panel-right`, `plus`, `search`, `server`, `settings`, `spinner`, `square-pen`, `terminal`, `x`.
 
 ## Watch out
 
@@ -199,7 +214,9 @@ ends, tinted), and from Herdr's `workspace-chrome`: `check`, `chevron-down`, `ch
 - Opened from the Dock, Herdr has a bare `PATH`. So the panel takes the first `fleet` it finds
   there, in `~/.cargo/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or `~/.local/bin`. That can be
   another one than your own shell runs.
-- Herdr stops a drawing after 50 ms, and the content of a hover card is part of every drawing,
+- Herdr stops a drawing after 50 ms and says so over the panel. Rows are what takes the time, most
+  of all on a busy computer, so never draw all of a long list. A lazy list is no way out: its rows
+  can't take clicks. And the content of a hover card is part of every drawing,
   shown or not. Give content only to the card that can show now.
 - A menu is gone before its choice happens, so the panel does it: the menu leaves the work with it
   and runs `fleet.do`. After a reload of the mod an overlay no longer knows what it was about, and
@@ -222,6 +239,8 @@ ends, tinted), and from Herdr's `workspace-chrome`: `check`, `chevron-down`, `ch
   sessions show within 15 seconds, without a restart.
 - It lists every session of `fleet sessions --json` once, and every signed-in account of
   `fleet status --json`, in use or under Other accounts.
+- `herdr-app do fleet.find` puts the keyboard in the field; the counts on its buttons are those of
+  `fleet sessions --json`, and Esc brings the accounts back.
 - `herdr-app do fleet.new`, `fleet.recent`, `fleet.usage` and `fleet.ask` each open their dialog,
   and Esc closes it.
 - When an agent in this window asks something, it moves to Needs you at once, and a click on it

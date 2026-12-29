@@ -17,7 +17,7 @@ function panel(more = {}) {
     picks: readPicks([{ account: "p:two:org", agent: "claude-code", verdict: "never" }]), agents: { "claude-code": "Claude Code", codex: "Codex" },
     machines: readMachines([{ name: "this computer", here: true }, { name: "build", state: "ok", fleet: "0.8.0", outdated: true }, { name: "bare", state: "no_fleet" }]), found: 0, paused: [], ...more },
   way: () => null, stands: () => "open", ask: async () => [], tab: say("tab"), change: say("change"), start: say("start"), show: say("show"), go: say("go"),
-  rename: say("rename"), addAccount: say("addAccount"), addMachine: say("addMachine"), remove: say("remove"), recent: say("recent"), usage: say("usage"), talk: say("talk"), fold: say("fold"), hide: say("hide") };
+  rename: say("rename"), addAccount: say("addAccount"), addMachine: say("addMachine"), remove: say("remove"), recent: say("recent"), find: say("find"), read: say("read"), usage: say("usage"), talk: say("talk"), fold: say("fold"), hide: say("hide") };
   return p;
 }
 const CX = { copied: null, write_to_clipboard(text) { this.copied = text; } };
@@ -81,6 +81,10 @@ test("a computer's menu fits what is known about it", async () => {
   assert.deepEqual(await choose(p, machineRows(p, bare), "Install Fleet there"), ["tab", ["machines", "install", "bare"]]);
   assert.deepEqual(await choose(p, machineRows(p, build), "Pause it"), ["change", ["machines", "pause", "build"]]);
   assert.deepEqual((await choose(p, machineRows(p, build), "Remove it…"))[0], "remove", "asks first");
+  assert.ok(!labels(machineRows(p, build)).includes("Not signed in"));
+  const out = [{ id: "claude-code:/h/.a", label: ".a" }], [mac, far] = readMachines([{ name: "this computer", here: true, not_signed_in: out }, { name: "build", state: "ok", not_signed_in: out }]);
+  assert.deepEqual(await choose(p, machineRows(p, far), "Not signed in", ".a"), ["tab", ["homes", "login", "claude-code:/h/.a", "--on", "build"]]);
+  assert.deepEqual(await choose(p, machineRows(p, mac), "Not signed in", ".a"), ["tab", ["homes", "login", "claude-code:/h/.a"]]);
 });
 
 test("folders are followed one by one or all, and a paused computer goes on", async () => {
@@ -92,6 +96,12 @@ test("folders are followed one by one or all, and a paused computer goes on", as
   assert.deepEqual(await choose(p, allRows(p), "Folders Fleet found", "Follow them all"), ["change", ["homes", "adopt", "--all"]]);
   assert.deepEqual(await choose(p, allRows(p), "Resume attic"), ["change", ["machines", "resume", "attic"]]);
   assert.ok(!labels(allRows(panel())).includes("Folders Fleet found"));
+});
+
+test("reading it all again is in the menu, with how old it is", async () => {
+  const p = panel({ sessionsAt: Date.now() - 180_000 }), row = allRows(p).find((r) => r.label === "Read it all again");
+  assert.equal(row.hint, "3m old");
+  assert.deepEqual(await choose(p, allRows(p), "Read it all again"), ["read", true]);
 });
 
 test("nothing that moves work or signs in is agreed to beforehand", async () => {
