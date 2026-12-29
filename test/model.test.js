@@ -72,6 +72,17 @@ test("how busy a computer is, in Fleet's words; overloaded isn't red, since it s
   assert.equal(load(2, { cores: 0 }), null);
 });
 
+test("how much memory and disk a computer has left, and nothing that can't be true", () => {
+  const GB = 1024 ** 3, rooms = (more) => m.rooms(m.readMachines([machine("build", more)])[0], NOW);
+  const [memory, disk] = rooms({ memory: { total: 32 * GB, free: 8 * GB }, disk: { total: 2e12, free: 5.5e9 } });
+  assert.deepEqual([memory.what, memory.percent, memory.level, memory.words], ["memory", 75, "ok", "8.0 GB of 32 GB free"]);
+  assert.deepEqual([disk.what, disk.level, disk.words], ["disk", "low", "5.5 GB of 2.0 TB free"]);
+  assert.deepEqual(rooms({}), [], "a Fleet from before it said so");
+  assert.deepEqual(rooms({ memory: { total: 0, free: 0 }, disk: { total: 5, free: 9 } }), []);
+  assert.deepEqual(rooms({ state: "unreachable", disk: { total: 9, free: 5 } }), []);
+  assert.equal(rooms({ last_seen: ago(6), disk: { total: 9, free: 5 } })[0].old, true);
+});
+
 test("a computer that doesn't answer says so instead of an old load", () => {
   const c = (state, more) => m.readMachines([machine("build", { state, ...more })])[0];
   assert.equal(m.load(c("unreachable"), NOW), null);
@@ -332,6 +343,21 @@ test("an ended conversation opens again where it was, also with an older Fleet",
   assert.deepEqual(m.again(c, "0.11.0"), ["continue", "1"]);
   assert.deepEqual(m.again(c, "0.10.0"), ["continue", "1", "--as", "a"]);
   assert.deepEqual(m.again(odd, null), ["continue", "2"], "Fleet says what is missing");
+});
+
+test("on another computer it opens there, as the account it had", () => {
+  const [c, odd] = m.readRecent([{ session_id: "1", account: "a", machine: "build" }, { session_id: "2", machine: "build" }]);
+  assert.deepEqual([c.key, c.machine], ["build/1", "build"]);
+  assert.deepEqual(m.again(c, "0.12.0"), ["continue", "1", "--as", "a", "--on", "build"]);
+  assert.deepEqual(m.again(odd, "0.12.0"), ["continue", "2", "--on", "build"], "Fleet says what is missing");
+});
+
+test("recent conversations of all computers are one list, and who is missing is known", () => {
+  const read = (...list) => m.readRecent(list.map(([session_id, at, more]) => ({ session_id, last_ts: ago(at), ...more })));
+  const all = m.together(read(["old", 90], ["a", 5]), read(["a", 1, { title: "Now named" }], ["a", 3, { machine: "build" }]));
+  assert.deepEqual(all.map((c) => [c.key, c.title]), [["/a", "Now named"], ["build/a", "untitled"], ["/old", "untitled"]]);
+  assert.deepEqual(m.without("fleet: without build: ssh: connect to host x: timed out\nfleet: .a: odd\nfleet: without lab-2: no\n"), ["build", "lab-2"]);
+  assert.deepEqual(m.without(""), []);
 });
 
 test("projects: the last used one first", () => {
